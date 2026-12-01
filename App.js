@@ -24,24 +24,24 @@ const ONERI_MAHALLELER = ['Pelitköy', 'Karaağaç', 'Ören', 'İskele', 'Merkez
 function MainApp() {
   const insets = useSafeAreaInsets();
   const [isLoading, setIsLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('ozet'); // 'ozet', 'finans', 'portfoy', 'ayarlar'
-  const [finansSubTab, setFinansSubTab] = useState('genel'); // 'genel', 'islemler', 'bankalar', 'krediler', 'alacaklilar'
-  const [portfoySubTab, setPortfoySubTab] = useState('mulkler'); // 'mulkler', 'talepler'
+  const [activeTab, setActiveTab] = useState('ozet');
+  const [finansSubTab, setFinansSubTab] = useState('genel');
+  const [portfoySubTab, setPortfoySubTab] = useState('mulkler');
 
   // Portföy Gelişmiş Filtre State'leri
-  const [secilenIslemFiltresi, setSecilenIslemFiltresi] = useState('Tümü'); // 'Tümü', 'Satılık', 'Kiralık'
+  const [secilenIslemFiltresi, setSecilenIslemFiltresi] = useState('Tümü');
   const [secilenTipFiltresi, setSecilenTipFiltresi] = useState('Tümü');
   const [secilenOdaFiltresi, setSecilenOdaFiltresi] = useState('Tümü');
 
   // Modal State'leri
   const [modalVisible, setModalVisible] = useState(false);
-  const [modalType, setModalType] = useState(''); // 'kredi', 'banka', 'alacakli', 'mulk', 'talep', 'islem'
+  const [modalType, setModalType] = useState('');
   const [duzenleId, setDuzenleId] = useState(null);
 
   // Gelir/Gider, Mülk ve Talep Özel State'leri
-  const [islemTuru, setIslemTuru] = useState('gelir'); // 'gelir' veya 'gider'
-  const [mulkKategori, setMulkKategori] = useState('Satılık'); // 'Satılık' veya 'Kiralık'
-  const [talepKategori, setTalepKategori] = useState('Satılık'); // 'Satılık' veya 'Kiralık'
+  const [islemTuru, setIslemTuru] = useState('gelir');
+  const [mulkKategori, setMulkKategori] = useState('Satılık');
+  const [talepKategori, setTalepKategori] = useState('Satılık');
   const [seciliBankaId, setSeciliBankaId] = useState('');
 
   // Detaylı Portföy & Talep Seçim State'leri
@@ -73,8 +73,8 @@ function MainApp() {
 
   const progressAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const glowAnim = useRef(new Animated.Value(0.75)).current;
 
-  // Eksi İşareti ve Binlik Ayraç Formatlayıcı
   const noktaKoy = (val) => {
     if (val === null || val === undefined || val === '') return '';
     const strVal = val.toString();
@@ -106,13 +106,21 @@ function MainApp() {
     const timer = setInterval(zamanGuncelle, 60000);
 
     Animated.timing(fadeAnim, { toValue: 1, duration: 500, useNativeDriver: true }).start();
+
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(glowAnim, { toValue: 1, duration: 550, useNativeDriver: true }),
+        Animated.timing(glowAnim, { toValue: 0.45, duration: 550, useNativeDriver: true }),
+      ])
+    ).start();
+
     Animated.timing(progressAnim, {
       toValue: 1,
-      duration: 1500,
+      duration: 2500,
       easing: Easing.bezier(0.25, 0.1, 0.25, 1),
       useNativeDriver: false,
     }).start(() => {
-      setTimeout(() => setIsLoading(false), 150);
+      setTimeout(() => setIsLoading(false), 300);
     });
 
     return () => clearInterval(timer);
@@ -156,11 +164,11 @@ function MainApp() {
     }
   };
 
-  // YEDEKLEME FONKSİYONU (EXPORT)
+  // YEDEKLEME FONKSİYONU (Yeni Paths API + Legacy API + File sınıfı uyumlu)
   const yedegiDisariAktar = async () => {
     try {
       const tumVeriler = {
-        versiyon: "1.0.6",
+        versiyon: "1.0.7",
         tarih: new Date().toISOString(),
         krediler: kredilerListesi,
         bankalar: bankalarListesi,
@@ -174,35 +182,65 @@ function MainApp() {
       const d = new Date();
       const dosyaAdi = `patron_yedek_${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}.json`;
 
-      const adayDizinler = [
-        FileSystem.cacheDirectory,
-        FileSystem.documentDirectory,
-        FileSystem.Paths?.cache?.uri,
-        FileSystem.Paths?.document?.uri,
-      ].filter((dir) => typeof dir === 'string' && dir.length > 0);
-
       let yazilanUri = null;
-      for (const dir of adayDizinler) {
+
+      // 1. Yeni Expo FileSystem Paths / File API kontrolü
+      const pathsCache = FileSystem.Paths?.cache;
+      const pathsDoc = FileSystem.Paths?.document;
+      const yeniDizinler = [pathsCache, pathsDoc].filter(Boolean);
+
+      for (const dizinObj of yeniDizinler) {
         try {
-          const normalizedDir = dir.endsWith('/') ? dir : `${dir}/`;
-          const candidateUri = `${normalizedDir}${dosyaAdi}`;
-          await FileSystem.writeAsStringAsync(candidateUri, jsonString, {
-            encoding: FileSystem.EncodingType.UTF8,
-          });
-          const info = await FileSystem.getInfoAsync(candidateUri);
-          if (info.exists && (info.size ?? 0) > 0) {
-            yazilanUri = candidateUri;
-            break;
+          if (typeof FileSystem.File === 'function') {
+            const dosya = new FileSystem.File(dizinObj, dosyaAdi);
+            if (typeof dosya.write === 'function') {
+              dosya.write(jsonString);
+            } else if (typeof dosya.create === 'function') {
+              dosya.create({ overwrite: true });
+              if (typeof dosya.write === 'function') {
+                dosya.write(jsonString);
+              }
+            }
+            if (dosya.uri) {
+              yazilanUri = dosya.uri;
+              break;
+            }
           }
-        } catch (innerErr) {
-          console.log('Dizin deneme hatası:', dir, innerErr);
+        } catch (newApiErr) {
+          console.log('Yeni File API deneme hatası:', newApiErr);
+        }
+      }
+
+      // 2. Dizin URI string fallback zinciri
+      if (!yazilanUri) {
+        const adayUriListesi = [
+          pathsCache?.uri,
+          pathsDoc?.uri,
+          FileSystem.cacheDirectory,
+          FileSystem.documentDirectory,
+        ].filter((u) => typeof u === 'string' && u.length > 0);
+
+        for (const baseUri of adayUriListesi) {
+          try {
+            const normalized = baseUri.endsWith('/') ? baseUri : `${baseUri}/`;
+            const hedefUri = `${normalized}${dosyaAdi}`;
+            if (typeof FileSystem.writeAsStringAsync === 'function') {
+              await FileSystem.writeAsStringAsync(hedefUri, jsonString, {
+                encoding: FileSystem.EncodingType?.UTF8 || 'utf8',
+              });
+              yazilanUri = hedefUri;
+              break;
+            }
+          } catch (uriErr) {
+            console.log('URI yazma hatası:', baseUri, uriErr);
+          }
         }
       }
 
       if (!yazilanUri) {
         Alert.alert(
           "Depolama Uyarısı",
-          "Cihazda dosya yazılabilir dizin bulunamadı."
+          "Cihazda dosya yazılabilir dizin bulunamadı. Uygulama yeniden derlenip açıldığında tekrar deneyin."
         );
         return;
       }
@@ -216,20 +254,19 @@ function MainApp() {
         });
       } else {
         Alert.alert(
-          "📦 PATRON Yedekleme Başarılı",
-          `Yedek dosyası oluşturuldu:\n\n📁 ${dosyaAdi}\n📍 ${yazilanUri}`
+          "📦 PATRON Yedekleme Hazır",
+          `Dosya oluşturuldu:\n${dosyaAdi}\n\nKonum: ${yazilanUri}`
         );
       }
     } catch (err) {
-      Alert.alert("Yedekleme Hatası", err?.message || "Yedek dosyası oluşturulurken bir hata oluştu.");
+      Alert.alert("Yedekleme Hatası", err?.message || "Yedek oluşturulurken hata oluştu.");
     }
   };
 
-  // YEDEĞİ GERİ YÜKLEME FONKSİYONU (IMPORT)
   const yedegiGeriYukleSimule = () => {
     Alert.alert(
       "📥 Verileri Geri Yükle",
-      "Daha önce kaydettiğiniz yedek dosyasını (JSON) seçerek tüm müşteri, portföy ve kasa bilgilerinizi sıfırdan yeni telefonunuza aktarabilirsiniz.",
+      "Daha önce kaydettiğiniz yedek dosyasını (JSON) seçerek tüm müşteri, portföy ve kasa bilgilerinizi geri yükleyebilirsiniz.",
       [
         { text: "İptal", style: "cancel" },
         {
@@ -315,7 +352,6 @@ function MainApp() {
 
   const aktifEslesme = enIyiEslesmeBul();
 
-  // 12 AYLIK VERİ
   const aylarListesi = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
   const baslangicAyiIndex = 10;
 
@@ -672,7 +708,6 @@ function MainApp() {
     }
   };
 
-  // Portföy Filtreleme Mantığı
   const filtrelenmisMulkler = mulklerListesi.filter((m) => {
     const islemUyum =
       secilenIslemFiltresi === 'Tümü' || (m.islemTipi || 'Satılık') === secilenIslemFiltresi;
@@ -686,6 +721,7 @@ function MainApp() {
   });
 
   if (isLoading) {
+    const barWidth = progressAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
     return (
       <View style={[styles.splashContainer, { paddingTop: insets.top }]}>
         <StatusBar barStyle="light-content" backgroundColor="#0A0A0A" />
@@ -693,12 +729,10 @@ function MainApp() {
           <Text style={styles.splashSub}>TOCO TİCARET OFİSİ</Text>
           <Text style={styles.splashLogo}>PATRON</Text>
           <View style={styles.progressTrack}>
-            <Animated.View
-              style={[
-                styles.progressFill,
-                { width: progressAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) },
-              ]}
-            />
+            <Animated.View style={[styles.progressFillContainer, { width: barWidth }]}>
+              <Animated.View style={[styles.progressFillNeon, { opacity: glowAnim }]} />
+              <Animated.View style={[styles.neonTipGlow, { opacity: glowAnim }]} />
+            </Animated.View>
           </View>
           <Text style={styles.loadingInfoText}>Sistem verileri yükleniyor...</Text>
         </Animated.View>
@@ -710,7 +744,6 @@ function MainApp() {
     <View style={[styles.container, { paddingTop: insets.top }]}>
       <StatusBar barStyle="light-content" backgroundColor="#121212" />
 
-      {/* Üst Başlık */}
       <View style={styles.header}>
         <View style={styles.headerLeftGroup}>
           <Text style={styles.subHeaderText}>TOCO Ticaret Ofisi</Text>
@@ -1239,7 +1272,7 @@ function MainApp() {
 
             <View style={styles.footerInfo}>
               <Text style={styles.footerText}>TOCO Ticaret Ofisi - PATRON</Text>
-              <Text style={styles.footerSubText}>Sürüm v1.0.6</Text>
+              <Text style={styles.footerSubText}>Sürüm v1.0.7</Text>
               <Text style={styles.footerSubText}>Tüm Hakları Saklıdır © 2026</Text>
             </View>
           </View>
@@ -1248,7 +1281,6 @@ function MainApp() {
         <View style={{ height: 90 }} />
       </ScrollView>
 
-      {/* Alt Navigasyon Çubuğu */}
       <View style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 8) }]}>
         {[
           { key: 'ozet', label: 'Özet', icon: '🏠' },
@@ -1270,7 +1302,6 @@ function MainApp() {
         })}
       </View>
 
-      {/* Ekleme / Düzenleme Modalı */}
       <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={formuSifirla}>
         <View style={styles.modalBackdrop}>
           <ScrollView contentContainerStyle={styles.modalScrollContent}>
@@ -1547,14 +1578,45 @@ const styles = StyleSheet.create({
   splashSub: { color: '#b32438', fontSize: 12, fontWeight: 'bold', letterSpacing: 2, marginBottom: 6 },
   splashLogo: { color: '#fff', fontSize: 34, fontWeight: '900', letterSpacing: 4, marginBottom: 20 },
   progressTrack: {
-    width: 220,
-    height: 6,
-    backgroundColor: '#222',
-    borderRadius: 6,
-    overflow: 'hidden',
-    marginBottom: 12,
+    width: 240,
+    height: 10,
+    backgroundColor: '#1a1a1a',
+    borderRadius: 10,
+    overflow: 'visible',
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#3a141b',
+    justifyContent: 'center',
   },
-  progressFill: { height: '100%', backgroundColor: '#b32438' },
+  progressFillContainer: {
+    height: '100%',
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  progressFillNeon: {
+    width: '100%',
+    height: 8,
+    backgroundColor: '#ff2a55',
+    borderRadius: 8,
+    shadowColor: '#ff2a55',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 1,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  neonTipGlow: {
+    position: 'absolute',
+    right: -4,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#ff7597',
+    shadowColor: '#ff2a55',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 1,
+    shadowRadius: 14,
+    elevation: 14,
+  },
   loadingInfoText: { color: '#888', fontSize: 12 },
 
   header: {
