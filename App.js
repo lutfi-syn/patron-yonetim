@@ -15,8 +15,11 @@ import {
   Alert,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 
 function MainApp() {
+  const insets = useSafeAreaInsets();
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('ozet'); // 'ozet', 'finans', 'portfoy', 'ayarlar'
   const [finansSubTab, setFinansSubTab] = useState('genel'); // 'genel', 'islemler', 'bankalar', 'krediler', 'alacaklilar'
@@ -145,28 +148,56 @@ function MainApp() {
   };
 
   // YEDEKLEME FONKSİYONU (EXPORT)
-  const yedegiDisariAktar = () => {
-    const tumVeriler = {
-      versiyon: "1.0.0",
-      tarih: new Date().toISOString(),
-      krediler: kredilerListesi,
-      bankalar: bankalarListesi,
-      alacaklilar: alacaklilarListesi,
-      islemler: islemlerListesi,
-      mulkler: mulklerListesi,
-      talepler: taleplerListesi,
-    };
-    
-    const jsonString = JSON.stringify(tumVeriler, null, 2);
-    const d = new Date();
-    const dosyaAdi = `patron_yedek_${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}.json`;
+  const yedegiDisariAktar = async () => {
+    try {
+      const tumVeriler = {
+        versiyon: "1.0.0",
+        tarih: new Date().toISOString(),
+        krediler: kredilerListesi,
+        bankalar: bankalarListesi,
+        alacaklilar: alacaklilarListesi,
+        islemler: islemlerListesi,
+        mulkler: mulklerListesi,
+        talepler: taleplerListesi,
+      };
 
-    Alert.alert(
-      "📦 PATRON Yedekleme Başarılı",
-      `Yedek dosyası oluşturuldu:\n\n📁 ${dosyaAdi}\n\nBu dosyayı e-posta ile gönderebilir veya flash belleğe kopyalayabilirsiniz.`,
-      [{ text: "Tamam" }]
-    );
-    console.log("YEDEK JSON:", jsonString);
+      const jsonString = JSON.stringify(tumVeriler, null, 2);
+      const d = new Date();
+      const dosyaAdi = `patron_yedek_${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}.json`;
+
+      const baseDir = FileSystem.cacheDirectory || FileSystem.documentDirectory;
+      if (!baseDir) {
+        Alert.alert("Hata", "Cihazda erişilebilir depolama dizini bulunamadı.");
+        return;
+      }
+
+      const fileUri = `${baseDir}${dosyaAdi}`;
+      await FileSystem.writeAsStringAsync(fileUri, jsonString, {
+        encoding: FileSystem.EncodingType.UTF8,
+      });
+
+      const fileInfo = await FileSystem.getInfoAsync(fileUri);
+      if (!fileInfo.exists || (fileInfo.size ?? 0) === 0) {
+        Alert.alert("Hata", "Yedek dosyası oluşturulamadı veya boş oluştu.");
+        return;
+      }
+
+      const canShare = await Sharing.isAvailableAsync();
+      if (canShare) {
+        await Sharing.shareAsync(fileUri, {
+          mimeType: "application/json",
+          dialogTitle: `${dosyaAdi} dosyasını kaydet veya paylaş`,
+          UTI: "public.json",
+        });
+      } else {
+        Alert.alert(
+          "📦 PATRON Yedekleme Başarılı",
+          `Yedek dosyası oluşturuldu:\n\n📁 ${dosyaAdi}\n📍 ${fileUri}`
+        );
+      }
+    } catch (err) {
+      Alert.alert("Yedekleme Hatası", err?.message || "Yedek dosyası oluşturulurken bir hata oluştu.");
+    }
   };
 
   // YEDEĞİ GERİ YÜKLEME FONKSİYONU (IMPORT)
@@ -306,7 +337,7 @@ function MainApp() {
 
       const d = new Date();
       const tarihMetni = islemTarihiInput.trim() || `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`;
-      
+
       const yeniIslem = {
         id: Date.now().toString(),
         tur: islemTuru,
@@ -541,7 +572,8 @@ function MainApp() {
     const islemUyum =
       secilenIslemFiltresi === 'Tümü' || (m.islemTipi || 'Satılık') === secilenIslemFiltresi;
     const tipUyum =
-      secilenTipFiltresi === 'Tümü' || (m.tip || 'Daire').trim().toLowerCase() === secilenTipFiltresi.trim().toLowerCase();
+      secilenTipFiltresi === 'Tümü' ||
+      (m.tip || 'Daire').trim().toLowerCase() === secilenTipFiltresi.trim().toLowerCase();
     return islemUyum && tipUyum;
   });
 
@@ -595,7 +627,7 @@ function MainApp() {
               <View style={styles.alertCard}>
                 <Text style={styles.alertTitle}>🎯 YENİ PORTFÖY &amp; TALEP EŞLEŞMESİ</Text>
                 <Text style={styles.alertDesc}>
-                  • {aktifEslesme.talep.musteri} ({aktifEslesme.talep.bolge} - Bütçe: {paraGoster(aktifEslesme.talep.butce)}) {aktifEslesme.talep.islemTipi} {aktifEslesme.talep.tip || 'Daire'} talebi, "{aktifEslesme.mulk.baslik}" portföyünüzle 1'e 1 eşleşti!
+- {aktifEslesme.talep.musteri} ({aktifEslesme.talep.bolge} - Bütçe: {paraGoster(aktifEslesme.talep.butce)}) {aktifEslesme.talep.islemTipi} {aktifEslesme.talep.tip || 'Daire'} talebi, "{aktifEslesme.mulk.baslik}" portföyünüzle 1'e 1 eşleşti!
                 </Text>
               </View>
             ) : (
@@ -610,7 +642,7 @@ function MainApp() {
               <View style={styles.warningCard}>
                 <Text style={styles.warningTitle}>🔔 YAKLAŞAN KREDİ ÖDEMESİ</Text>
                 <Text style={styles.warningDesc}>
-                  • {kredilerListesi[0].baslik}: {paraGoster(kredilerListesi[0].tutar)} (
+- {kredilerListesi[0].baslik}: {paraGoster(kredilerListesi[0].tutar)} (
                   {kredilerListesi[0].mevcutTaksit}/{kredilerListesi[0].toplamTaksit} Taksit -{' '}
                   {kredilerListesi[0].odemeTarihi})
                 </Text>
@@ -720,7 +752,7 @@ function MainApp() {
                   <Text style={[styles.profitBadgeText, { color: grafikAnaRenk }]}>{paraGoster(netMevcutDurum)}</Text>
                 </View>
               </View>
-              
+
               <View style={styles.bilancoSeridi}>
                 <Text style={styles.bilancoText}>Yıl Sonu Tahmini Net Bilanço:</Text>
                 <Text style={[styles.bilancoDeger, { color: yilSonuNetBilanco >= 0 ? '#00ff7f' : '#ff4d4d' }]}>
@@ -754,7 +786,7 @@ function MainApp() {
                       const nakitDeger = aylikNakitVerileri[idx];
                       const potDeger = aylikPotansiyelVerileri[idx];
                       const isSecili = seciliAyIndex === idx;
-                      
+
                       const nakitYuzde = Math.min((Math.abs(nakitDeger) / maxSkala) * 46, 46);
                       const isNakitPozitif = nakitDeger >= 0;
 
@@ -796,69 +828,49 @@ function MainApp() {
                             </View>
                           )}
 
-                          <Text style={[styles.ayEtiketiYazi, isSecili && { color: '#ffd700', fontWeight: '900' }]}>
-                            {ayAdi}
-                          </Text>
+                          <Text style={[styles.ayLabel, isSecili && styles.ayLabelAktif]}>{ayAdi}</Text>
                         </TouchableOpacity>
                       );
                     })}
                   </View>
-
-                  <View style={styles.popupBalonKutusu}>
-                    <Text style={styles.popupBaslik}>
-                      Potansiyel: {paraGoster(aylikPotansiyelVerileri[seciliAyIndex])}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.popupAlt,
-                        { color: aylikNakitVerileri[seciliAyIndex] >= 0 ? '#00ff7f' : '#ff4d4d' },
-                      ]}
-                    >
-                      Nakit: {paraGoster(aylikNakitVerileri[seciliAyIndex])}
-                    </Text>
-                    <Text style={styles.popupDetayBtn}>
-                      {aylarListesi[seciliAyIndex]} Detayı
-                    </Text>
-                  </View>
                 </View>
+              </View>
+
+              <View style={styles.tooltipBox}>
+                <Text style={styles.tooltipTitle}>{aylarListesi[seciliAyIndex]} Detayı:</Text>
+                <Text style={styles.tooltipText}>
+                  Nakit: {paraGoster(aylikNakitVerileri[seciliAyIndex])} | Potansiyel:{' '}
+                  {paraGoster(aylikPotansiyelVerileri[seciliAyIndex])}
+                </Text>
               </View>
             </View>
 
-            <View style={styles.infoBoxFull}>
-              <Text style={styles.boxLabel}>Toplam Kullanılabilir Nakit Gücü (Banka + KMH)</Text>
-              <Text style={styles.boxValueWhite}>{paraGoster(kullanilabilirNakitGucu)}</Text>
-            </View>
-
             {(finansSubTab === 'genel' || finansSubTab === 'islemler') && (
-              <View style={{ marginBottom: 15 }}>
-                <Text style={styles.sectionTitle}>Son Gelir &amp; Gider Hareketleri</Text>
+              <View>
+                <Text style={styles.subSectionTitle}>Son Gelir / Gider Hareketleri</Text>
                 {islemlerListesi.length === 0 ? (
-                  <Text style={styles.emptyText}>Henüz gelir veya gider işlemi girilmemiş.</Text>
+                  <Text style={styles.emptyText}>Henüz gelir veya gider işlemi bulunmuyor.</Text>
                 ) : (
-                  islemlerListesi.map((isl) => (
-                    <View key={isl.id} style={styles.bankCard}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.bankTitle}>
-                          {isl.tur === 'gelir' ? '🟢 ' : '🔴 '}
-                          {isl.aciklama}
+                  islemlerListesi.map((item) => (
+                    <View key={item.id} style={styles.card}>
+                      <View style={styles.cardTop}>
+                        <Text style={styles.cardTitle}>
+                          {item.tur === 'gelir' ? '🟢 ' : '🔴 '}
+                          {item.aciklama}
                         </Text>
-                        <Text style={styles.propertySub}>
-                          Banka: {isl.bankaAdi} | Tarih: {isl.tarih}
-                        </Text>
-                        <Text
-                          style={{
-                            color: isl.tur === 'gelir' ? '#00ff7f' : '#ff5555',
-                            fontWeight: 'bold',
-                            fontSize: 13,
-                          }}
-                        >
-                          {isl.tur === 'gelir' ? '+' : '-'}
-                          {paraGoster(isl.tutar)}
+                        <Text style={[styles.cardAmount, { color: item.tur === 'gelir' ? '#00ff7f' : '#ff4d4d' }]}>
+                          {item.tur === 'gelir' ? '+' : '-'}
+                          {paraGoster(item.tutar)}
                         </Text>
                       </View>
-                      <TouchableOpacity style={styles.deleteBtnSmall} onPress={() => sil('islem', isl.id)}>
-                        <Text style={styles.btnTextRed}>Geri Al / Sil</Text>
-                      </TouchableOpacity>
+                      <Text style={styles.cardSub}>
+                        {item.bankaAdi} • {item.tarih}
+                      </Text>
+                      <View style={styles.cardActions}>
+                        <TouchableOpacity onPress={() => sil('islem', item.id)}>
+                          <Text style={styles.deleteText}>Sil ve Bakiye Düzelt</Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   ))
                 )}
@@ -866,26 +878,26 @@ function MainApp() {
             )}
 
             {(finansSubTab === 'genel' || finansSubTab === 'bankalar') && (
-              <View style={{ marginBottom: 15 }}>
-                <Text style={styles.sectionTitle}>Banka Hesapları &amp; KMH</Text>
+              <View>
+                <Text style={styles.subSectionTitle}>Banka Hesapları &amp; KMH</Text>
                 {bankalarListesi.length === 0 ? (
-                  <Text style={styles.emptyText}>Henüz kayıtlı banka hesabı yok.</Text>
+                  <Text style={styles.emptyText}>Henüz banka hesabı eklenmemiş.</Text>
                 ) : (
-                  bankalarListesi.map((b) => (
-                    <View key={b.id} style={styles.bankCard}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.bankTitle}>{b.isim}</Text>
-                        <Text style={styles.propertySub}>
-                          Nakit: <Text style={{ color: Number(b.bakiye) >= 0 ? '#00ff7f' : '#ff4d4d', fontWeight: 'bold' }}>{paraGoster(b.bakiye)}</Text> | KMH:{' '}
-                          <Text style={{ color: '#4da6ff', fontWeight: 'bold' }}>{paraGoster(b.kmh)}</Text>
+                  bankalarListesi.map((item) => (
+                    <View key={item.id} style={styles.card}>
+                      <View style={styles.cardTop}>
+                        <Text style={styles.cardTitle}>🏦 {item.isim}</Text>
+                        <Text style={[styles.cardAmount, { color: item.bakiye >= 0 ? '#00ff7f' : '#ff4d4d' }]}>
+                          {paraGoster(item.bakiye)}
                         </Text>
                       </View>
-                      <View style={styles.actionRowBtn}>
-                        <TouchableOpacity style={styles.editBtnSmall} onPress={() => duzenleAc('banka', b)}>
-                          <Text style={styles.btnTextOrange}>Düzenle</Text>
+                      <Text style={styles.cardSub}>KMH Limiti: {paraGoster(item.kmh)}</Text>
+                      <View style={styles.cardActions}>
+                        <TouchableOpacity onPress={() => duzenleAc('banka', item)}>
+                          <Text style={styles.editText}>Düzenle</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.deleteBtnSmall} onPress={() => sil('banka', b.id)}>
-                          <Text style={styles.btnTextRed}>Sil</Text>
+                        <TouchableOpacity onPress={() => sil('banka', item.id)}>
+                          <Text style={styles.deleteText}>Sil</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -895,33 +907,26 @@ function MainApp() {
             )}
 
             {(finansSubTab === 'genel' || finansSubTab === 'krediler') && (
-              <View style={{ marginBottom: 15 }}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.sectionTitle}>Aktif Krediler (Borç Takibi)</Text>
-                  <Text style={{ color: '#ff5555', fontSize: 12, fontWeight: 'bold' }}>
-                    Aylık Toplam: {paraGoster(toplamKrediBorcu)}
-                  </Text>
-                </View>
+              <View>
+                <Text style={styles.subSectionTitle}>Krediler &amp; Taksitler</Text>
                 {kredilerListesi.length === 0 ? (
-                  <Text style={styles.emptyText}>Henüz kayıtlı kredi yok.</Text>
+                  <Text style={styles.emptyText}>Henüz kredi kaydı bulunmuyor.</Text>
                 ) : (
-                  kredilerListesi.map((k) => (
-                    <View key={k.id} style={styles.bankCard}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.bankTitle}>{k.baslik}</Text>
-                        <Text style={styles.propertySub}>
-                          Taksit Tutarı: <Text style={{ color: '#ff5555', fontWeight: 'bold' }}>{paraGoster(k.tutar)}</Text>
-                        </Text>
-                        <Text style={styles.propertySub}>
-                          Durum: {k.mevcutTaksit}. Taksit / {k.toplamTaksit} Taksit | Tarih: {k.odemeTarihi}
-                        </Text>
+                  kredilerListesi.map((item) => (
+                    <View key={item.id} style={styles.card}>
+                      <View style={styles.cardTop}>
+                        <Text style={styles.cardTitle}>💳 {item.baslik}</Text>
+                        <Text style={styles.cardAmountRed}>{paraGoster(item.tutar)}</Text>
                       </View>
-                      <View style={styles.actionRowBtn}>
-                        <TouchableOpacity style={styles.editBtnSmall} onPress={() => duzenleAc('kredi', k)}>
-                          <Text style={styles.btnTextOrange}>Düzenle</Text>
+                      <Text style={styles.cardSub}>
+                        Taksit: {item.mevcutTaksit}/{item.toplamTaksit} • Ödeme: {item.odemeTarihi}
+                      </Text>
+                      <View style={styles.cardActions}>
+                        <TouchableOpacity onPress={() => duzenleAc('kredi', item)}>
+                          <Text style={styles.editText}>Düzenle</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.deleteBtnSmall} onPress={() => sil('kredi', k.id)}>
-                          <Text style={styles.btnTextRed}>Sil</Text>
+                        <TouchableOpacity onPress={() => sil('kredi', item.id)}>
+                          <Text style={styles.deleteText}>Sil</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -931,25 +936,23 @@ function MainApp() {
             )}
 
             {(finansSubTab === 'genel' || finansSubTab === 'alacaklilar') && (
-              <View style={{ marginBottom: 15 }}>
-                <Text style={styles.sectionTitle}>Alacaklılar Listesi</Text>
+              <View>
+                <Text style={styles.subSectionTitle}>Alacaklı Listesi</Text>
                 {alacaklilarListesi.length === 0 ? (
-                  <Text style={styles.emptyText}>Henüz kayıtlı alacak yok.</Text>
+                  <Text style={styles.emptyText}>Henüz alacak kaydı bulunmuyor.</Text>
                 ) : (
-                  alacaklilarListesi.map((a) => (
-                    <View key={a.id} style={styles.bankCard}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.bankTitle}>{a.isim}</Text>
-                        <Text style={styles.propertySub}>
-                          Alacak Tutarı: <Text style={{ color: '#ffd700', fontWeight: 'bold' }}>{paraGoster(a.tutar)}</Text>
-                        </Text>
+                  alacaklilarListesi.map((item) => (
+                    <View key={item.id} style={styles.card}>
+                      <View style={styles.cardTop}>
+                        <Text style={styles.cardTitle}>🤝 {item.isim}</Text>
+                        <Text style={styles.cardAmountYellow}>{paraGoster(item.tutar)}</Text>
                       </View>
-                      <View style={styles.actionRowBtn}>
-                        <TouchableOpacity style={styles.editBtnSmall} onPress={() => duzenleAc('alacakli', a)}>
-                          <Text style={styles.btnTextOrange}>Düzenle</Text>
+                      <View style={styles.cardActions}>
+                        <TouchableOpacity onPress={() => duzenleAc('alacakli', item)}>
+                          <Text style={styles.editText}>Düzenle</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.deleteBtnSmall} onPress={() => sil('alacakli', a.id)}>
-                          <Text style={styles.btnTextRed}>Sil</Text>
+                        <TouchableOpacity onPress={() => sil('alacakli', item.id)}>
+                          <Text style={styles.deleteText}>Sil</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -965,113 +968,88 @@ function MainApp() {
             <View style={styles.rowBetween}>
               <Text style={styles.sectionTitle}>Portföy &amp; Talep Yönetimi</Text>
               <TouchableOpacity
-                style={styles.miniButtonRed}
+                style={styles.miniButton}
                 onPress={() => {
                   formuSifirla();
-                  setModalType(portfoySubTab === 'mulkler' ? 'mulk' : 'talep');
+                  setModalType(portfoySubTab === 'talepler' ? 'talep' : 'mulk');
                   setModalVisible(true);
                 }}
               >
                 <Text style={styles.miniButtonText}>
-                  {portfoySubTab === 'mulkler' ? '+ Mülk Ekle' : '+ Talep Ekle'}
+                  {portfoySubTab === 'talepler' ? '+ Talep Ekle' : '+ Mülk Ekle'}
                 </Text>
               </TouchableOpacity>
             </View>
 
             <View style={styles.row}>
               <TouchableOpacity
-                style={[styles.portfoyTabBtn, portfoySubTab === 'mulkler' && styles.portfoyTabActive]}
+                style={[styles.subTabButton, portfoySubTab === 'mulkler' && styles.subTabActive, { flex: 1, marginRight: 6 }]}
                 onPress={() => setPortfoySubTab('mulkler')}
               >
-                <Text style={styles.portfoyTabText}>🏠 Portföy Listesi ({mulklerListesi.length})</Text>
+                <Text style={[styles.subTabText, portfoySubTab === 'mulkler' && styles.subTextActive]}>
+                  MÜLKLER ({mulklerListesi.length})
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.portfoyTabBtn, portfoySubTab === 'talepler' && styles.portfoyTabActive]}
+                style={[styles.subTabButton, portfoySubTab === 'talepler' && styles.subTabActive, { flex: 1, marginLeft: 6 }]}
                 onPress={() => setPortfoySubTab('talepler')}
               >
-                <Text style={styles.portfoyTabText}>🎯 Alıcı Talepleri ({taleplerListesi.length})</Text>
+                <Text style={[styles.subTabText, portfoySubTab === 'talepler' && styles.subTextActive]}>
+                  TALEPLER ({taleplerListesi.length})
+                </Text>
               </TouchableOpacity>
             </View>
 
-            {/* PORTFÖY FİLTRELEME BÖLÜMÜ (Satılık/Kiralık ve Gayrimenkul Tipleri) */}
-            {portfoySubTab === 'mulkler' && (
-              <View style={styles.filtreKapsayici}>
-                {/* 1. Satılık / Kiralık Ayrımı */}
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filtreSatir}>
-                  {['Tümü', 'Satılık', 'Kiralık'].map((islemTip) => (
-                    <TouchableOpacity
-                      key={islemTip}
-                      style={[
-                        styles.filtreKucukChip,
-                        secilenIslemFiltresi === islemTip && styles.filtreAktifChip,
-                      ]}
-                      onPress={() => setSecilenIslemFiltresi(islemTip)}
-                    >
-                      <Text
-                        style={[
-                          styles.filtreYazi,
-                          secilenIslemFiltresi === islemTip && styles.filtreAktifYazi,
-                        ]}
-                      >
-                        {islemTip}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-
-                {/* 2. Gayrimenkul Tipi Filtreleri (Arsa, Zeytinlik, Tarla, Villa, Daire, Kat Karşılığı, İmarsiz Arsa) */}
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filtreSatir2}>
-                  {['Tümü', 'Daire', 'Villa', 'Arsa', 'Zeytinlik', 'Tarla', 'Kat Karşılığı', 'İmarsiz Arsa'].map((tip) => (
-                    <TouchableOpacity
-                      key={tip}
-                      style={[
-                        styles.filtreTipChip,
-                        secilenTipFiltresi === tip && styles.filtreAktifTipChip,
-                      ]}
-                      onPress={() => setSecilenTipFiltresi(tip)}
-                    >
-                      <Text
-                        style={[
-                          styles.filtreTipYazi,
-                          secilenTipFiltresi === tip && styles.filtreAktifTipYazi,
-                        ]}
-                      >
-                        {tip}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              </View>
-            )}
-
             {portfoySubTab === 'mulkler' ? (
               <View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+                  {['Tümü', 'Satılık', 'Kiralık'].map((f) => (
+                    <TouchableOpacity
+                      key={f}
+                      style={[styles.filterChip, secilenIslemFiltresi === f && styles.filterChipActive]}
+                      onPress={() => setSecilenIslemFiltresi(f)}
+                    >
+                      <Text style={[styles.filterChipText, secilenIslemFiltresi === f && styles.filterChipTextActive]}>
+                        {f}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+                  {['Tümü', 'Daire', 'Villa', 'Arsa', 'Tarla', 'Zeytinlik', 'Kat Karşılığı'].map((t) => (
+                    <TouchableOpacity
+                      key={t}
+                      style={[styles.filterChip, secilenTipFiltresi === t && styles.filterChipActive]}
+                      onPress={() => setSecilenTipFiltresi(t)}
+                    >
+                      <Text style={[styles.filterChipText, secilenTipFiltresi === t && styles.filterChipTextActive]}>
+                        {t}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+
                 {filtrelenmisMulkler.length === 0 ? (
-                  <Text style={styles.emptyText}>Seçilen kriterlere uygun portföy mülk bulunamadı.</Text>
+                  <Text style={styles.emptyText}>Filtreye uygun mülk kaydı bulunamadı.</Text>
                 ) : (
-                  filtrelenmisMulkler.map((m) => (
-                    <View key={m.id} style={styles.propertyCard}>
-                      <View style={styles.rowBetween}>
-                        <View style={{ flexDirection: 'row' }}>
-                          <View style={[styles.badgeBlue, { marginRight: 6 }]}>
-                            <Text style={styles.badgeText}>{m.tip || 'Daire'}</Text>
-                          </View>
-                          <View style={m.islemTipi === 'Kiralık' ? styles.badgeGreen : styles.badgeRed}>
-                            <Text style={styles.badgeText}>{m.islemTipi || 'Satılık'}</Text>
-                          </View>
-                        </View>
-                        <View style={styles.actionRowBtn}>
-                          <TouchableOpacity style={styles.editBtnSmall} onPress={() => duzenleAc('mulk', m)}>
-                            <Text style={styles.btnTextOrange}>Düzenle</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity style={styles.deleteBtnSmall} onPress={() => sil('mulk', m.id)}>
-                            <Text style={styles.btnTextRed}>Sil</Text>
-                          </TouchableOpacity>
-                        </View>
+                  filtrelenmisMulkler.map((item) => (
+                    <View key={item.id} style={styles.card}>
+                      <View style={styles.cardTop}>
+                        <Text style={styles.cardTitle}>🏢 {item.baslik}</Text>
+                        <Text style={styles.cardAmountGreen}>{paraGoster(item.fiyat)}</Text>
                       </View>
-                      <Text style={styles.propertyTitle}>{m.baslik}</Text>
-                      <Text style={styles.propertySub}>{m.detay}</Text>
-                      <Text style={styles.propertyPrice}>{paraGoster(m.fiyat)}</Text>
+                      <Text style={styles.cardSub}>
+                        {item.islemTipi || 'Satılık'} • {item.tip || 'Daire'} • {item.detay}
+                      </Text>
+                      <View style={styles.cardActions}>
+                        <TouchableOpacity onPress={() => duzenleAc('mulk', item)}>
+                          <Text style={styles.editText}>Düzenle</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity onPress={() => sil('mulk', item.id)}>
+                          <Text style={styles.deleteText}>Sil</Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   ))
                 )}
@@ -1079,29 +1057,23 @@ function MainApp() {
             ) : (
               <View>
                 {taleplerListesi.length === 0 ? (
-                  <Text style={styles.emptyText}>Henüz alıcı talebi eklenmemiş.</Text>
+                  <Text style={styles.emptyText}>Henüz müşteri talebi bulunmuyor.</Text>
                 ) : (
-                  taleplerListesi.map((t) => (
-                    <View key={t.id} style={styles.propertyCard}>
-                      <View style={styles.rowBetween}>
-                        <View style={t.islemTipi === 'Kiralık' ? styles.badgeGreen : styles.badgeRed}>
-                          <Text style={styles.badgeText}>{t.islemTipi || 'Satılık'} {t.tip || 'Daire'} Talep</Text>
-                        </View>
-                        <View style={styles.actionRowBtn}>
-                          <TouchableOpacity style={styles.editBtnSmall} onPress={() => duzenleAc('talep', t)}>
-                            <Text style={styles.btnTextOrange}>Düzenle</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity style={styles.deleteBtnSmall} onPress={() => sil('talep', t.id)}>
-                            <Text style={styles.btnTextRed}>Sil</Text>
-                          </TouchableOpacity>
-                        </View>
+                  taleplerListesi.map((item) => (
+                    <View key={item.id} style={styles.card}>
+                      <View style={styles.cardTop}>
+                        <Text style={styles.cardTitle}>📌 {item.musteri}</Text>
+                        <Text style={styles.cardAmountYellow}>Bütçe: {paraGoster(item.butce)}</Text>
                       </View>
-                      <Text style={styles.propertyTitle}>{t.musteri}</Text>
-                      <Text style={styles.propertySub}>
-                        Bölge: {t.bolge} | Bütçe:{' '}
-                        <Text style={{ color: '#00ff7f', fontWeight: 'bold' }}>{paraGoster(t.butce)}</Text>
-                      </Text>
-                      <Text style={styles.alertDesc}>{t.detay}</Text>
+                      <Text style={styles.cardSub}>{item.detay}</Text>
+                      <View style={styles.cardActions}>
+                        <TouchableOpacity onPress={() => duzenleAc('talep', item)}>
+                          <Text style={styles.editText}>Düzenle</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity onPress={() => sil('talep', item.id)}>
+                          <Text style={styles.deleteText}>Sil</Text>
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   ))
                 )}
@@ -1113,10 +1085,10 @@ function MainApp() {
         {activeTab === 'ayarlar' && (
           <View>
             <Text style={styles.sectionTitle}>Sistem ve Veri Yedekleme</Text>
-            
-            <View style={styles.settingCard}>
+
+            <View style={styles.card}>
               <Text style={styles.settingCardTitle}>📦 Programı Yedekle (Dışa Aktar)</Text>
-              <Text style={styles.settingCardDesc}>
+              <Text style={styles.cardSub}>
                 Tüm banka, kasa, kredi, mülk ve talep verilerinizi telefonunuza günün tarihiyle yedekleyin. Oluşan JSON dosyasını dilediğiniz gibi mail ile gönderebilir veya flash belleğe alabilirsiniz.
               </Text>
               <TouchableOpacity style={styles.backupButton} onPress={yedegiDisariAktar}>
@@ -1124,199 +1096,173 @@ function MainApp() {
               </TouchableOpacity>
             </View>
 
-            <View style={styles.settingCard}>
-              <Text style={styles.settingCardTitle}>📥 Yedeği Geri Yükle (İçe Aktar)</Text>
-              <Text style={styles.settingCardDesc}>
-                Sıfırdan yeni telefon alanlar, daha önceden kaydettikleri yedek dosyasını buraya yükleyerek tüm uygulama bilgilerini anında geri getirebilir.
+            <View style={styles.card}>
+              <Text style={styles.settingCardTitle}>📥 Yedekten Geri Yükle</Text>
+              <Text style={styles.cardSub}>
+                Daha önce aldığınız JSON yedek dosyasını seçerek verilerinizi geri yükleyin.
               </Text>
-              <TouchableOpacity style={styles.restoreButton} onPress={yedegiGeriYukleSimule}>
-                <Text style={styles.restoreButtonText}>📂 Yedek Dosyasını Seç ve Yükle</Text>
+              <TouchableOpacity style={styles.secondaryButton} onPress={yedegiGeriYukleSimule}>
+                <Text style={styles.secondaryButtonText}>📂 Yedek Dosyası Seç</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Alt Bilgi Sürüm Alanı */}
-            <View style={styles.versionFooterBox}>
-              <Text style={styles.versionFooterTitle}>TOCO Ticaret Ofisi - PATRON</Text>
-              <Text style={styles.versionFooterSub}>Sürüm v1.0.0 (Build 2026.11)</Text>
-              <Text style={styles.versionFooterCopyright}>Tüm Hakları Saklıdır © 2026</Text>
+            <View style={styles.footerInfo}>
+              <Text style={styles.footerText}>TOCO Ticaret Ofisi - PATRON</Text>
+              <Text style={styles.footerSubText}>Sürüm v1.0.5 (Build 6)</Text>
+              <Text style={styles.footerSubText}>Tüm Hakları Saklıdır © 2026</Text>
             </View>
           </View>
         )}
 
-        <View style={{ height: 40 }} />
+        <View style={{ height: 90 }} />
       </ScrollView>
 
-      {/* MODAL */}
-      <Modal visible={modalVisible} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
+      {/* Alt Navigasyon Çubuğu */}
+      <View style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+        {[
+          { key: 'ozet', label: 'Özet', icon: '🏠' },
+          { key: 'finans', label: 'Finans', icon: '💳' },
+          { key: 'portfoy', label: 'Portföy', icon: '🏢' },
+          { key: 'ayarlar', label: 'Ayarlar', icon: '⚙️' },
+        ].map((nav) => {
+          const aktif = activeTab === nav.key;
+          return (
+            <TouchableOpacity
+              key={nav.key}
+              style={styles.navItem}
+              onPress={() => setActiveTab(nav.key)}
+            >
+              <Text style={styles.navIcon}>{nav.icon}</Text>
+              <Text style={[styles.navLabel, aktif && styles.navLabelActive]}>{nav.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {/* Ekleme / Düzenleme Modalı */}
+      <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={formuSifirla}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>
               {modalType === 'islem'
-                ? 'Gelir / Gider İşlemi'
+                ? islemTuru === 'gelir'
+                  ? '+ Gelir Hareketi Ekle'
+                  : '- Gider Hareketi Ekle'
                 : duzenleId
                 ? 'Kaydı Düzenle'
                 : 'Yeni Kayıt Ekle'}
             </Text>
 
             {modalType === 'islem' && (
+              <View style={styles.row}>
+                <TouchableOpacity
+                  style={[styles.turBtn, islemTuru === 'gelir' && styles.turBtnGelir]}
+                  onPress={() => setIslemTuru('gelir')}
+                >
+                  <Text style={styles.turBtnText}>Gelir (+)</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.turBtn, islemTuru === 'gider' && styles.turBtnGider]}
+                  onPress={() => setIslemTuru('gider')}
+                >
+                  <Text style={styles.turBtnText}>Gider (-)</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            <TextInput
+              style={styles.input}
+              placeholder={
+                modalType === 'islem'
+                  ? 'Açıklama (Örn: Komisyon Geliri, Kira)'
+                  : modalType === 'banka'
+                  ? 'Banka Adı (Örn: Ziraat)'
+                  : modalType === 'alacakli'
+                  ? 'Müşteri / Alacaklı Adı'
+                  : modalType === 'mulk'
+                  ? 'Mülk Başlığı (Örn: Burhaniye Zeytinlik)'
+                  : modalType === 'talep'
+                  ? 'Müşteri Adı Soyadı'
+                  : 'Kredi Başlığı'
+              }
+              placeholderTextColor="#777"
+              value={input1}
+              onChangeText={setInput1}
+            />
+
+            <TextInput
+              style={styles.input}
+              placeholder={
+                modalType === 'talep'
+                  ? 'Bölge (Örn: Burhaniye / Pelitköy)'
+                  : 'Tutar / Bakiye (Örn: 150000)'
+              }
+              placeholderTextColor="#777"
+              keyboardType={modalType === 'talep' ? 'default' : 'numeric'}
+              value={input2}
+              onChangeText={(val) => setInput2(modalType === 'talep' ? val : noktaKoy(val))}
+            />
+
+            {modalType === 'islem' && (
               <>
-                <View style={styles.row}>
-                  <TouchableOpacity
-                    style={[
-                      styles.typeSelectBtn,
-                      islemTuru === 'gelir' && { backgroundColor: '#1b4d2b', borderColor: '#2ecc71' },
-                    ]}
-                    onPress={() => setIslemTuru('gelir')}
-                  >
-                    <Text style={{ color: '#fff', fontWeight: 'bold' }}>+ GELİR (Giriş)</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      styles.typeSelectBtn,
-                      islemTuru === 'gider' && { backgroundColor: '#800020', borderColor: '#ff4d4d' },
-                    ]}
-                    onPress={() => setIslemTuru('gider')}
-                  >
-                    <Text style={{ color: '#fff', fontWeight: 'bold' }}>- GİDER (Çıkış)</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <TextInput
-                  style={styles.input}
-                  placeholder={
-                    islemTuru === 'gelir'
-                      ? 'Gelir Açıklaması (Örn: Ören Daire Komisyonu)'
-                      : 'Gider Açıklaması (Örn: Ofis Kirası / Yakıt)'
-                  }
-                  placeholderTextColor="#666"
-                  value={input1}
-                  onChangeText={setInput1}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Tutar (Örn: 45.000)"
-                  placeholderTextColor="#666"
-                  keyboardType="numeric"
-                  value={input2}
-                  onChangeText={(txt) => setInput2(noktaKoy(txt))}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="İşlem Tarihi (Örn: 15.06.2026)"
-                  placeholderTextColor="#666"
-                  value={islemTarihiInput}
-                  onChangeText={setIslemTarihiInput}
-                />
-
-                <Text style={{ color: '#aaa', fontSize: 12, marginBottom: 8 }}>
-                  {islemTuru === 'gelir' ? 'Hangi Bankaya Yattı?' : 'Hangi Bankadan Çıktı?'}
-                </Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
                   {bankalarListesi.map((b) => (
                     <TouchableOpacity
                       key={b.id}
-                      style={[
-                        styles.bankSelectChip,
-                        seciliBankaId === b.id && { backgroundColor: '#1e3a5f', borderColor: '#4da6ff' },
-                      ]}
+                      style={[styles.filterChip, seciliBankaId === b.id && styles.filterChipActive]}
                       onPress={() => setSeciliBankaId(b.id)}
                     >
-                      <Text style={{ color: '#fff', fontSize: 12, fontWeight: 'bold' }}>
-                        {b.isim} ({paraGoster(b.bakiye)})
+                      <Text style={[styles.filterChipText, seciliBankaId === b.id && styles.filterChipTextActive]}>
+                        {b.isim}
                       </Text>
                     </TouchableOpacity>
                   ))}
                 </ScrollView>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Tarih (GG.AA.YYYY)"
+                  placeholderTextColor="#777"
+                  value={islemTarihiInput}
+                  onChangeText={setIslemTarihiInput}
+                />
               </>
+            )}
+
+            {modalType === 'banka' && (
+              <TextInput
+                style={styles.input}
+                placeholder="KMH Limiti (Opsiyonel)"
+                placeholderTextColor="#777"
+                keyboardType="numeric"
+                value={input3}
+                onChangeText={(val) => setInput3(noktaKoy(val))}
+              />
             )}
 
             {modalType === 'kredi' && (
               <>
                 <TextInput
                   style={styles.input}
-                  placeholder="Kredi Adı (Örn: Ofis Kredisi)"
-                  placeholderTextColor="#666"
-                  value={input1}
-                  onChangeText={setInput1}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Aylık Taksit Tutarı (Örn: 12.000)"
-                  placeholderTextColor="#666"
-                  keyboardType="numeric"
-                  value={input2}
-                  onChangeText={(txt) => setInput2(noktaKoy(txt))}
-                />
-                <TextInput
-                  style={styles.input}
                   placeholder="Toplam Taksit Sayısı (Örn: 12)"
-                  placeholderTextColor="#666"
+                  placeholderTextColor="#777"
                   keyboardType="numeric"
                   value={input3}
                   onChangeText={setInput3}
                 />
                 <TextInput
                   style={styles.input}
-                  placeholder="Ödenecek Kaçıncı Taksit (Örn: 3)"
-                  placeholderTextColor="#666"
+                  placeholder="Mevcut Taksit (Örn: 1)"
+                  placeholderTextColor="#777"
                   keyboardType="numeric"
                   value={input4}
                   onChangeText={setInput4}
                 />
                 <TextInput
                   style={styles.input}
-                  placeholder="Ödeme Tarihi (Örn: Her Ayın 15'i)"
-                  placeholderTextColor="#666"
+                  placeholder="Ödeme Günü / Tarihi"
+                  placeholderTextColor="#777"
                   value={input5}
                   onChangeText={setInput5}
-                />
-              </>
-            )}
-
-            {modalType === 'banka' && (
-              <>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Banka Adı ve Türü (Örn: Ziraat Vadesiz)"
-                  placeholderTextColor="#666"
-                  value={input1}
-                  onChangeText={setInput1}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Mevcut Nakit Bakiye (Örn: -15.000 veya 150.000)"
-                  placeholderTextColor="#666"
-                  keyboardType="default"
-                  value={input2}
-                  onChangeText={(txt) => setInput2(noktaKoy(txt))}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="KMH / Ek Hesap Limiti (Örn: 50.000)"
-                  placeholderTextColor="#666"
-                  keyboardType="numeric"
-                  value={input3}
-                  onChangeText={(txt) => setInput3(noktaKoy(txt))}
-                />
-              </>
-            )}
-
-            {modalType === 'alacakli' && (
-              <>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Kişi / Kurum Adı (Örn: Mehmet Bey)"
-                  placeholderTextColor="#666"
-                  value={input1}
-                  onChangeText={setInput1}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Alacak Tutarı (Örn: 35.000)"
-                  placeholderTextColor="#666"
-                  keyboardType="numeric"
-                  value={input2}
-                  onChangeText={(txt) => setInput2(noktaKoy(txt))}
                 />
               </>
             )}
@@ -1324,52 +1270,37 @@ function MainApp() {
             {modalType === 'mulk' && (
               <>
                 <View style={styles.row}>
-                  <TouchableOpacity
-                    style={[
-                      styles.typeSelectBtn,
-                      mulkKategori === 'Satılık' && { backgroundColor: '#800020', borderColor: '#ff4d4d' },
-                    ]}
-                    onPress={() => setMulkKategori('Satılık')}
-                  >
-                    <Text style={{ color: '#fff', fontWeight: 'bold' }}>SATILIK</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      styles.typeSelectBtn,
-                      mulkKategori === 'Kiralık' && { backgroundColor: '#1b4d2b', borderColor: '#2ecc71' },
-                    ]}
-                    onPress={() => setMulkKategori('Kiralık')}
-                  >
-                    <Text style={{ color: '#fff', fontWeight: 'bold' }}>KİRALIK</Text>
-                  </TouchableOpacity>
+                  {['Satılık', 'Kiralık'].map((kat) => (
+                    <TouchableOpacity
+                      key={kat}
+                      style={[styles.filterChip, mulkKategori === kat && styles.filterChipActive]}
+                      onPress={() => setMulkKategori(kat)}
+                    >
+                      <Text style={[styles.filterChipText, mulkKategori === kat && styles.filterChipTextActive]}>
+                        {kat}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
-
                 <TextInput
                   style={styles.input}
-                  placeholder="Mülk Başlığı (Örn: Ören Lüks Villa)"
-                  placeholderTextColor="#666"
-                  value={input1}
-                  onChangeText={setInput1}
+                  placeholder="Fiyat (TL)"
+                  placeholderTextColor="#777"
+                  keyboardType="numeric"
+                  value={input3}
+                  onChangeText={(val) => setInput3(noktaKoy(val))}
                 />
                 <TextInput
                   style={styles.input}
-                  placeholder="Mülk Tipi (Daire / Villa / Arsa / Zeytinlik / Tarla / Kat Karşılığı / İmarsiz Arsa)"
-                  placeholderTextColor="#666"
+                  placeholder="Mülk Tipi (Daire, Villa, Arsa, Tarla, Zeytinlik)"
+                  placeholderTextColor="#777"
                   value={input2}
                   onChangeText={setInput2}
                 />
                 <TextInput
                   style={styles.input}
-                  placeholder="Fiyat (Örn: 3.000.000)"
-                  placeholderTextColor="#666"
-                  keyboardType="numeric"
-                  value={input3}
-                  onChangeText={(txt) => setInput3(noktaKoy(txt))}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Ada / Parsel / Notlar"
-                  placeholderTextColor="#666"
+                  placeholder="Açıklama / Detay"
+                  placeholderTextColor="#777"
                   value={input4}
                   onChangeText={setInput4}
                 />
@@ -1379,266 +1310,376 @@ function MainApp() {
             {modalType === 'talep' && (
               <>
                 <View style={styles.row}>
-                  <TouchableOpacity
-                    style={[
-                      styles.typeSelectBtn,
-                      talepKategori === 'Satılık' && { backgroundColor: '#800020', borderColor: '#ff4d4d' },
-                    ]}
-                    onPress={() => setTalepKategori('Satılık')}
-                  >
-                    <Text style={{ color: '#fff', fontWeight: 'bold' }}>SATILIK</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      styles.typeSelectBtn,
-                      talepKategori === 'Kiralık' && { backgroundColor: '#1b4d2b', borderColor: '#2ecc71' },
-                    ]}
-                    onPress={() => setTalepKategori('Kiralık')}
-                  >
-                    <Text style={{ color: '#fff', fontWeight: 'bold' }}>KİRALIK</Text>
-                  </TouchableOpacity>
+                  {['Satılık', 'Kiralık'].map((kat) => (
+                    <TouchableOpacity
+                      key={kat}
+                      style={[styles.filterChip, talepKategori === kat && styles.filterChipActive]}
+                      onPress={() => setTalepKategori(kat)}
+                    >
+                      <Text style={[styles.filterChipText, talepKategori === kat && styles.filterChipTextActive]}>
+                        {kat}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
-
                 <TextInput
                   style={styles.input}
-                  placeholder="Müşteri Adı (Örn: Ufuk Abla)"
-                  placeholderTextColor="#666"
-                  value={input1}
-                  onChangeText={setInput1}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="İstenen Bölge (Örn: Pelitköy)"
-                  placeholderTextColor="#666"
-                  value={input2}
-                  onChangeText={setInput2}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Mülk Tipi (Daire / Villa / Arsa / Zeytinlik / Tarla / vb.)"
-                  placeholderTextColor="#666"
-                  value={input4}
-                  onChangeText={setInput4}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Müşteri Bütçesi (Örn: 3.000.000)"
-                  placeholderTextColor="#666"
+                  placeholder="Bütçe (TL)"
+                  placeholderTextColor="#777"
                   keyboardType="numeric"
                   value={input3}
-                  onChangeText={(txt) => setInput3(noktaKoy(txt))}
+                  onChangeText={(val) => setInput3(noktaKoy(val))}
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Aranan Tip (Daire, Villa, Arsa, Tarla, Zeytinlik)"
+                  placeholderTextColor="#777"
+                  value={input4}
+                  onChangeText={setInput4}
                 />
               </>
             )}
 
-            <View style={styles.modalBtnRow}>
-              <TouchableOpacity style={styles.modalCancelBtn} onPress={formuSifirla}>
-                <Text style={styles.modalCancelText}>İptal</Text>
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={formuSifirla}>
+                <Text style={styles.cancelBtnText}>İptal</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.modalSaveBtn} onPress={kaydetVeyaGuncelle}>
-                <Text style={styles.modalSaveText}>Kaydet</Text>
+              <TouchableOpacity style={styles.saveBtn} onPress={kaydetVeyaGuncelle}>
+                <Text style={styles.saveBtnText}>Kaydet</Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
-
-      {/* Alt Navigasyon Barı (4 Sekmeli) */}
-      <View style={styles.navBar}>
-        <TouchableOpacity style={styles.navItem} onPress={() => setActiveTab('ozet')}>
-          <Text style={[styles.navText, activeTab === 'ozet' && styles.activeNavText]}>🏠 Özet</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.navItem} onPress={() => setActiveTab('finans')}>
-          <Text style={[styles.navText, activeTab === 'finans' && styles.activeNavText]}>💳 Finans</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.navItem} onPress={() => setActiveTab('portfoy')}>
-          <Text style={[styles.navText, activeTab === 'portfoy' && styles.activeNavText]}>🏢 Portföy</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.navItem} onPress={() => setActiveTab('ayarlar')}>
-          <Text style={[styles.navText, activeTab === 'ayarlar' && styles.activeNavText]}>⚙️ Ayarlar</Text>
-        </TouchableOpacity>
-      </View>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  splashContainer: { flex: 1, backgroundColor: '#0A0A0A', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 30 },
-  splashSub: { color: '#666', fontSize: 11, letterSpacing: 3, fontWeight: '600', marginBottom: 8 },
-  splashLogo: { fontSize: 52, fontWeight: '900', color: '#A8002A', letterSpacing: 8, textShadowColor: '#FF1A53', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 22, marginBottom: 28 },
-  progressTrack: { width: 240, height: 8, backgroundColor: '#1C1C1C', borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: '#3D0010' },
-  progressFill: { height: '100%', backgroundColor: '#A8002A' },
-  loadingInfoText: { color: '#777', fontSize: 11, marginTop: 14 },
-
-  container: { flex: 1, backgroundColor: '#121212' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#222' },
-  headerLeftGroup: { flexDirection: 'column', alignItems: 'flex-start' },
-  headerRightGroup: { flexDirection: 'row', alignItems: 'center' },
-  liveClockText: { color: '#888', fontSize: 10, marginRight: 10, fontWeight: 'bold' },
-  subHeaderText: { fontSize: 10, color: '#999', marginBottom: 4, letterSpacing: 0.5 },
-  patronBox: { backgroundColor: '#1A050A', borderWidth: 1.5, borderColor: '#9E0B32', borderRadius: 8, paddingHorizontal: 14, paddingVertical: 4, shadowColor: '#FF1A53', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.45, shadowRadius: 8, elevation: 4 },
-  patronBoxText: { fontSize: 18, fontWeight: '900', color: '#FFFFFF', letterSpacing: 3 },
-  notificationBadge: { backgroundColor: '#800020', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  notificationText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
-  content: { flex: 1, padding: 16 },
-
-  alertCard: { backgroundColor: '#1e1111', borderWidth: 1, borderColor: '#800020', borderRadius: 12, padding: 12, marginBottom: 12 },
-  alertTitle: { color: '#ff5555', fontSize: 12, fontWeight: 'bold', marginBottom: 4 },
-  alertDesc: { color: '#ddd', fontSize: 13 },
-  emptyCardNotice: { backgroundColor: '#161616', borderWidth: 1, borderColor: '#262626', borderRadius: 12, padding: 14, marginBottom: 12, alignItems: 'center' },
-  emptyNoticeText: { color: '#777', fontSize: 12, textAlign: 'center' },
-  emptyText: { color: '#555', fontSize: 12, fontStyle: 'italic', marginVertical: 8, textAlign: 'center' },
-  warningCard: { backgroundColor: '#1e1a11', borderWidth: 1, borderColor: '#b8860b', borderRadius: 12, padding: 12, marginBottom: 16 },
-  warningTitle: { color: '#ffd700', fontSize: 12, fontWeight: 'bold', marginBottom: 4 },
-  warningDesc: { color: '#ddd', fontSize: 13 },
-
-  row: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 16 },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  infoBox: { flex: 1, backgroundColor: '#1a1a1a', borderRadius: 12, padding: 14, marginHorizontal: 4 },
-  infoBoxFull: { backgroundColor: '#1a1a1a', borderWidth: 1, borderColor: '#1e3a5f', borderRadius: 12, padding: 16, marginBottom: 16 },
-  boxLabel: { color: '#aaa', fontSize: 12, marginBottom: 4 },
-  boxValueGreen: { fontSize: 18, fontWeight: 'bold', marginBottom: 2 },
-  boxValueYellow: { color: '#ffd700', fontSize: 18, fontWeight: 'bold', marginBottom: 2 },
-  boxValueWhite: { color: '#fff', fontSize: 22, fontWeight: 'bold' },
-  boxSub: { color: '#777', fontSize: 10 },
-
-  quickActionHalfBtn: { flex: 1, paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginHorizontal: 4, borderWidth: 1 },
-  sectionTitle: { color: '#fff', fontSize: 16, fontWeight: 'bold', marginBottom: 12, marginTop: 4 },
-  primaryButton: { backgroundColor: '#800020', borderRadius: 12, padding: 14, alignItems: 'center', marginBottom: 10 },
-  primaryButtonText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
-  secondaryButton: { backgroundColor: '#1a1a1a', borderWidth: 1, borderColor: '#333', borderRadius: 12, padding: 14, alignItems: 'center', marginBottom: 10 },
-  secondaryButtonText: { color: '#4da6ff', fontWeight: 'bold', fontSize: 13 },
-  statusBox: { backgroundColor: '#0d1f12', borderWidth: 1, borderColor: '#1b4d2b', borderRadius: 12, padding: 12, alignItems: 'center', marginTop: 8, marginBottom: 20 },
-  statusText: { color: '#2ecc71', fontSize: 12, fontWeight: 'bold' },
-
-  miniButton: { backgroundColor: '#800020', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  miniButtonText: { color: '#fff', fontSize: 11, fontWeight: 'bold' },
-  miniButtonRed: { backgroundColor: '#800020', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
-
-  subTabContainer: { flexDirection: 'row', marginBottom: 14 },
-  subTabButton: { paddingHorizontal: 14, paddingVertical: 8, backgroundColor: '#1a1a1a', borderRadius: 8, marginRight: 8, borderWidth: 1, borderColor: '#333' },
-  subTabActive: { backgroundColor: '#1e3a5f', borderColor: '#4da6ff' },
-  subTabText: { color: '#888', fontSize: 11, fontWeight: 'bold' },
-  subTextActive: { color: '#fff' },
-
-  portfoyTabBtn: { flex: 1, backgroundColor: '#1a1a1a', padding: 10, borderRadius: 8, alignItems: 'center', marginHorizontal: 4, borderWidth: 1, borderColor: '#333' },
-  portfoyTabActive: { backgroundColor: '#800020', borderColor: '#ff4d4d' },
-  portfoyTabText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
-
-  // Filtreleme Alanı Stilleri
-  filtreKapsayici: { backgroundColor: '#161616', padding: 10, borderRadius: 12, marginBottom: 14, borderWidth: 1, borderColor: '#222' },
-  filtreSatir: { flexDirection: 'row', marginBottom: 8 },
-  filtreSatir2: { flexDirection: 'row' },
-  filtreKucukChip: { paddingHorizontal: 16, paddingVertical: 6, backgroundColor: '#222', borderRadius: 6, marginRight: 6, borderWidth: 1, borderColor: '#333' },
-  filtreAktifChip: { backgroundColor: '#800020', borderColor: '#ff4d4d' },
-  filtreYazi: { color: '#aaa', fontSize: 11, fontWeight: 'bold' },
-  filtreAktifYazi: { color: '#fff' },
-  filtreTipChip: { paddingHorizontal: 12, paddingVertical: 6, backgroundColor: '#1e1e1e', borderRadius: 6, marginRight: 6, borderWidth: 1, borderColor: '#2a2a2a' },
-  filtreAktifTipChip: { backgroundColor: '#1e3a5f', borderColor: '#4da6ff' },
-  filtreTipYazi: { color: '#888', fontSize: 11, fontWeight: '600' },
-  filtreAktifTipYazi: { color: '#fff', fontWeight: 'bold' },
-
-  chartCard: { backgroundColor: '#1a1a1a', borderRadius: 12, padding: 16, marginBottom: 16, borderWidth: 1, borderColor: '#262626' },
-  chartTitle: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
-  
-  bilancoSeridi: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#141414', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, marginVertical: 8, borderWidth: 1, borderColor: '#222' },
-  bilancoText: { color: '#aaa', fontSize: 11, fontWeight: 'bold' },
-  bilancoDeger: { fontSize: 12, fontWeight: 'bold' },
-
-  legendRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12, marginTop: 4 },
-  legendNakit: { color: '#00ff7f', fontSize: 11, fontWeight: 'bold' },
-  legendGold: { color: '#ffd700', fontSize: 11, fontWeight: 'bold' },
-  profitBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  profitBadgeText: { fontSize: 11, fontWeight: 'bold' },
-  
-  chartBodyWrapper: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
-  yAxisLabels: { width: 50, justifyContent: 'space-between', height: 150, paddingVertical: 4, paddingRight: 4, alignItems: 'flex-end' },
-  axisText: { color: '#777', fontSize: 9, fontWeight: '600' },
-
-  graphVisualContainer: { flex: 1, height: 150, position: 'relative', backgroundColor: '#131815', borderRadius: 10, overflow: 'hidden', borderWidth: 1, borderColor: '#222', flexDirection: 'row', alignItems: 'center' },
-  graphZeroLine: { position: 'absolute', top: '50%', left: 0, right: 0, height: 1, backgroundColor: '#444', zIndex: 1 },
-  
-  ayNoktalariKapsayici: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, flexDirection: 'row', justifyContent: 'space-around', paddingHorizontal: 4, zIndex: 2 },
-  ayDokunmaNoktasi: { flex: 1, height: '100%', alignItems: 'center', position: 'relative' },
-  aySeciliArka: { backgroundColor: 'rgba(255,215,0,0.06)' },
-  
-  nakitCubuk: { position: 'absolute', width: 7, opacity: 0.9 },
-  
-  potansiyelNoktaWrapper: { position: 'absolute', alignItems: 'center', justifyContent: 'center', width: '100%', zIndex: 3 },
-  altinKesikCizgi: { position: 'absolute', width: '100%', height: 1.5, borderStyle: 'dashed', borderWidth: 1, borderColor: '#ffd700' },
-  altinNokta: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#ffd700', shadowColor: '#ffd700', shadowOpacity: 0.8, shadowRadius: 4, elevation: 3 },
-
-  ayEtiketiYazi: { color: '#888', fontSize: 8.5, fontWeight: '600', position: 'absolute', bottom: 2 },
-
-  popupBalonKutusu: { position: 'absolute', left: 10, top: 8, backgroundColor: 'rgba(17, 24, 21, 0.94)', borderWidth: 1, borderColor: '#ffd700', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 6, elevation: 6, zIndex: 10 },
-  popupBaslik: { color: '#ffd700', fontSize: 10, fontWeight: 'bold' },
-  popupAlt: { fontSize: 10, fontWeight: 'bold', marginVertical: 1 },
-  popupDetayBtn: { color: '#aaa', fontSize: 8.5, textAlign: 'center', marginTop: 2, textDecorationLine: 'underline' },
-
-  bankCard: { backgroundColor: '#1a1a1a', borderRadius: 12, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  bankTitle: { color: '#fff', fontSize: 14, fontWeight: 'bold', marginBottom: 2 },
-  actionRowBtn: { flexDirection: 'row', alignItems: 'center' },
-  editBtnSmall: { paddingHorizontal: 8, paddingVertical: 5, borderWidth: 1, borderColor: '#ffa500', borderRadius: 6, backgroundColor: '#2a1a0f', marginRight: 6 },
-  deleteBtnSmall: { paddingHorizontal: 8, paddingVertical: 5, borderWidth: 1, borderColor: '#ff4d4d', borderRadius: 6, backgroundColor: '#2a1111' },
-  btnTextOrange: { color: '#ffa500', fontSize: 10, fontWeight: 'bold' },
-  btnTextRed: { color: '#ff4d4d', fontSize: 10, fontWeight: 'bold' },
-
-  propertyCard: { backgroundColor: '#1a1a1a', borderRadius: 12, padding: 16, marginBottom: 12 },
-  badgeBlue: { backgroundColor: '#1e3a5f', alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, marginBottom: 8 },
-  badgeRed: { backgroundColor: '#800020', alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, marginBottom: 8 },
-  badgeGreen: { backgroundColor: '#1b4d2b', alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, marginBottom: 8 },
-  badgeText: { color: '#fff', fontSize: 10, fontWeight: 'bold' },
-  propertyTitle: { color: '#fff', fontSize: 16, fontWeight: 'bold', marginBottom: 4 },
-  propertySub: { color: '#aaa', fontSize: 12, marginBottom: 4 },
-  propertyPrice: { color: '#00ff7f', fontSize: 18, fontWeight: 'bold', marginTop: 4 },
-
-  settingCard: { backgroundColor: '#1a1a1a', borderRadius: 12, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#262626' },
-  settingCardTitle: { color: '#fff', fontSize: 14, fontWeight: 'bold', marginBottom: 6 },
-  settingCardDesc: { color: '#888', fontSize: 12, lineHeight: 18, marginBottom: 12 },
-  backupButton: { backgroundColor: '#1b4d2b', borderRadius: 10, padding: 12, alignItems: 'center', borderWidth: 1, borderColor: '#2ecc71' },
-  backupButtonText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
-  restoreButton: { backgroundColor: '#1e3a5f', borderRadius: 10, padding: 12, alignItems: 'center', borderWidth: 1, borderColor: '#4da6ff' },
-  restoreButtonText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
-
-  versionFooterBox: { alignItems: 'center', marginTop: 20, marginBottom: 10, paddingVertical: 14, borderTopWidth: 1, borderTopColor: '#222' },
-  versionFooterTitle: { color: '#aaa', fontSize: 12, fontWeight: 'bold', marginBottom: 2 },
-  versionFooterSub: { color: '#666', fontSize: 11, marginBottom: 4 },
-  versionFooterCopyright: { color: '#444', fontSize: 10 },
-
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.85)', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  modalContainer: { width: '100%', backgroundColor: '#1a1a1a', borderRadius: 16, padding: 20, borderWidth: 1, borderColor: '#333' },
-  modalTitle: { color: '#fff', fontSize: 18, fontWeight: 'bold', marginBottom: 16, textAlign: 'center' },
-  typeSelectBtn: { flex: 1, paddingVertical: 10, borderRadius: 8, borderWidth: 1, borderColor: '#333', backgroundColor: '#121212', alignItems: 'center', marginHorizontal: 4 },
-  bankSelectChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#333', backgroundColor: '#121212', marginRight: 8 },
-  input: { backgroundColor: '#121212', borderWidth: 1, borderColor: '#333', borderRadius: 8, padding: 12, color: '#fff', marginBottom: 10 },
-  modalBtnRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
-  modalCancelBtn: { flex: 1, padding: 12, backgroundColor: '#333', borderRadius: 8, alignItems: 'center', marginRight: 6 },
-  modalCancelText: { color: '#fff', fontWeight: 'bold' },
-  modalSaveBtn: { flex: 1, padding: 12, backgroundColor: '#800020', borderRadius: 8, alignItems: 'center', marginLeft: 6 },
-  modalSaveText: { color: '#fff', fontWeight: 'bold' },
-
-  navBar: { flexDirection: 'row', backgroundColor: '#181818', borderTopWidth: 1, borderTopColor: '#252525', paddingVertical: 10 },
-  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  navText: { color: '#777', fontSize: 12, fontWeight: '600' },
-  activeNavText: { color: '#ffa500' },
-});
-
-
 export default function App() {
   return (
     <SafeAreaProvider>
-      <SafeWrapper />
+      <MainApp />
     </SafeAreaProvider>
   );
 }
 
-function SafeWrapper() {
-  const insets = useSafeAreaInsets();
-  const { View, StatusBar } = require("react-native");
-  return (
-    <View style={{ flex: 1, backgroundColor: "#0d0d0d", paddingTop: Math.max(insets.top, 12), paddingBottom: Math.max(insets.bottom, 12) }}>
-      <StatusBar barStyle="light-content" backgroundColor="#0d0d0d" />
-      <MainApp />
-    </View>
-  );
-}
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#121212' },
+  content: { flex: 1, paddingHorizontal: 14, paddingTop: 10 },
+  splashContainer: {
+    flex: 1,
+    backgroundColor: '#0A0A0A',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  splashSub: { color: '#b32438', fontSize: 12, fontWeight: 'bold', letterSpacing: 2, marginBottom: 6 },
+  splashLogo: { color: '#fff', fontSize: 34, fontWeight: '900', letterSpacing: 4, marginBottom: 20 },
+  progressTrack: {
+    width: 220,
+    height: 6,
+    backgroundColor: '#222',
+    borderRadius: 6,
+    overflow: 'hidden',
+    marginBottom: 12,
+  },
+  progressFill: { height: '100%', backgroundColor: '#b32438' },
+  loadingInfoText: { color: '#888', fontSize: 12 },
+
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: '#181818',
+    borderBottomWidth: 1,
+    borderBottomColor: '#262626',
+  },
+  headerLeftGroup: { flexDirection: 'row', alignItems: 'center' },
+  subHeaderText: { color: '#bbb', fontSize: 12, marginRight: 8 },
+  patronBox: { backgroundColor: '#6d121e', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  patronBoxText: { color: '#fff', fontSize: 11, fontWeight: 'bold', letterSpacing: 1 },
+  headerRightGroup: { flexDirection: 'row', alignItems: 'center' },
+  liveClockText: { color: '#aaa', fontSize: 11, marginRight: 8 },
+  notificationBadge: {
+    backgroundColor: '#252525',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#3a3a3a',
+  },
+  notificationText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
+
+  alertCard: {
+    backgroundColor: '#162d1e',
+    borderColor: '#2ecc71',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 10,
+  },
+  alertTitle: { color: '#2ecc71', fontWeight: 'bold', fontSize: 13, marginBottom: 4 },
+  alertDesc: { color: '#e0f2e9', fontSize: 12, lineHeight: 17 },
+  emptyCardNotice: {
+    backgroundColor: '#1b1b1b',
+    borderColor: '#2c2c2c',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 10,
+  },
+  emptyNoticeText: { color: '#999', fontSize: 12 },
+
+  warningCard: {
+    backgroundColor: '#2c2212',
+    borderColor: '#f1c40f',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+  },
+  warningTitle: { color: '#f1c40f', fontWeight: 'bold', fontSize: 13, marginBottom: 4 },
+  warningDesc: { color: '#f7efd2', fontSize: 12 },
+
+  row: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
+  rowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  infoBox: {
+    flex: 1,
+    backgroundColor: '#1c1c1c',
+    borderRadius: 12,
+    padding: 12,
+    marginHorizontal: 3,
+    borderWidth: 1,
+    borderColor: '#2b2b2b',
+  },
+  boxLabel: { color: '#aaa', fontSize: 12, marginBottom: 4 },
+  boxValueGreen: { fontSize: 17, fontWeight: 'bold', color: '#00ff7f' },
+  boxValueYellow: { fontSize: 17, fontWeight: 'bold', color: '#f1c40f' },
+  boxSub: { color: '#888', fontSize: 11, marginTop: 4 },
+
+  sectionTitle: { color: '#fff', fontSize: 15, fontWeight: 'bold', marginTop: 6, marginBottom: 8 },
+  subSectionTitle: { color: '#ddd', fontSize: 14, fontWeight: 'bold', marginTop: 12, marginBottom: 8 },
+  quickActionHalfBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 10,
+    alignItems: 'center',
+    marginHorizontal: 3,
+    borderWidth: 1,
+  },
+  primaryButton: {
+    backgroundColor: '#6d121e',
+    paddingVertical: 13,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  primaryButtonText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
+  secondaryButton: {
+    backgroundColor: '#232323',
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: '#363636',
+  },
+  secondaryButtonText: { color: '#eee', fontWeight: '600', fontSize: 13 },
+  statusBox: {
+    backgroundColor: '#152219',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 6,
+    alignItems: 'center',
+  },
+  statusText: { color: '#2ecc71', fontSize: 12, fontWeight: '600' },
+
+  miniButton: {
+    backgroundColor: '#6d121e',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  miniButtonText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
+  subTabContainer: { marginBottom: 10 },
+  subTabButton: {
+    backgroundColor: '#1d1d1d',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginRight: 6,
+    borderWidth: 1,
+    borderColor: '#2c2c2c',
+  },
+  subTabActive: { backgroundColor: '#6d121e', borderColor: '#b32438' },
+  subTabText: { color: '#aaa', fontSize: 11, fontWeight: 'bold', textAlign: 'center' },
+  subTextActive: { color: '#fff' },
+
+  chartCard: {
+    backgroundColor: '#1a1a1a',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#2b2b2b',
+  },
+  chartTitle: { color: '#fff', fontSize: 13, fontWeight: 'bold' },
+  profitBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  profitBadgeText: { fontSize: 11, fontWeight: 'bold' },
+  bilancoSeridi: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#141414',
+    padding: 8,
+    borderRadius: 8,
+    marginTop: 8,
+  },
+  bilancoText: { color: '#bbb', fontSize: 12 },
+  bilancoDeger: { fontSize: 13, fontWeight: 'bold' },
+  legendRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8, marginBottom: 6 },
+  legendNakit: { color: '#00ff7f', fontSize: 11, fontWeight: '600' },
+  legendGold: { color: '#f1c40f', fontSize: 11, fontWeight: '600' },
+  chartBodyWrapper: { flexDirection: 'row', height: 170, marginTop: 4 },
+  yAxisLabels: { width: 46, justifyContent: 'space-between', paddingVertical: 6 },
+  axisText: { color: '#888', fontSize: 10 },
+  graphVisualContainer: {
+    flex: 1,
+    backgroundColor: '#121212',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#242424',
+    position: 'relative',
+    justifyContent: 'flex-end',
+  },
+  graphZeroLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: '50%',
+    height: 1,
+    backgroundColor: '#444',
+  },
+  ayNoktalariKapsayici: { flexDirection: 'row', height: '100%', alignItems: 'stretch' },
+  ayDokunmaNoktasi: { flex: 1, position: 'relative', justifyContent: 'flex-end', alignItems: 'center', paddingBottom: 4 },
+  aySeciliArka: { backgroundColor: 'rgba(255,255,255,0.04)' },
+  nakitCubuk: { position: 'absolute', width: 8 },
+  potansiyelNoktaWrapper: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
+  altinKesikCizgi: { width: 10, height: 2, backgroundColor: '#f1c40f' },
+  altinNokta: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#f1c40f', marginTop: 1 },
+  ayLabel: { color: '#888', fontSize: 9 },
+  ayLabelAktif: { color: '#fff', fontWeight: 'bold' },
+  tooltipBox: { backgroundColor: '#141414', borderRadius: 8, padding: 8, marginTop: 8 },
+  tooltipTitle: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
+  tooltipText: { color: '#ccc', fontSize: 11, marginTop: 2 },
+
+  card: {
+    backgroundColor: '#1c1c1c',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: '#2a2a2a',
+  },
+  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  cardTitle: { color: '#fff', fontSize: 14, fontWeight: 'bold', flex: 1, marginRight: 8 },
+  cardAmount: { fontSize: 14, fontWeight: 'bold' },
+  cardAmountGreen: { color: '#00ff7f', fontSize: 14, fontWeight: 'bold' },
+  cardAmountRed: { color: '#ff4d4d', fontSize: 14, fontWeight: 'bold' },
+  cardAmountYellow: { color: '#f1c40f', fontSize: 14, fontWeight: 'bold' },
+  cardSub: { color: '#999', fontSize: 12, marginTop: 4 },
+  cardActions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 8, gap: 14 },
+  editText: { color: '#3498db', fontSize: 12, fontWeight: 'bold' },
+  deleteText: { color: '#ff4d4d', fontSize: 12, fontWeight: 'bold' },
+  emptyText: { color: '#777', fontSize: 12, fontStyle: 'italic', marginBottom: 8 },
+
+  filterRow: { marginBottom: 8 },
+  filterChip: {
+    backgroundColor: '#1e1e1e',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    marginRight: 6,
+    borderWidth: 1,
+    borderColor: '#303030',
+  },
+  filterChipActive: { backgroundColor: '#6d121e', borderColor: '#b32438' },
+  filterChipText: { color: '#bbb', fontSize: 11, fontWeight: '600' },
+  filterChipTextActive: { color: '#fff' },
+
+  settingCardTitle: { color: '#fff', fontSize: 14, fontWeight: 'bold', marginBottom: 4 },
+  backupButton: {
+    backgroundColor: '#1b4d2b',
+    borderRadius: 10,
+    padding: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#2ecc71',
+    marginTop: 10,
+  },
+  backupButtonText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
+  footerInfo: { alignItems: 'center', marginTop: 20, marginBottom: 10 },
+  footerText: { color: '#ccc', fontSize: 13, fontWeight: 'bold' },
+  footerSubText: { color: '#777', fontSize: 11, marginTop: 2 },
+
+  bottomNav: {
+    flexDirection: 'row',
+    backgroundColor: '#181818',
+    borderTopWidth: 1,
+    borderTopColor: '#282828',
+    paddingTop: 8,
+  },
+  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  navIcon: { fontSize: 16, marginBottom: 2 },
+  navLabel: { color: '#888', fontSize: 11, fontWeight: '600' },
+  navLabelActive: { color: '#fff', fontWeight: 'bold' },
+
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  modalBox: {
+    backgroundColor: '#1c1c1c',
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#333',
+  },
+  modalTitle: { color: '#fff', fontSize: 16, fontWeight: 'bold', marginBottom: 12 },
+  input: {
+    backgroundColor: '#121212',
+    color: '#fff',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#2c2c2c',
+    fontSize: 13,
+  },
+  turBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 8,
+    alignItems: 'center',
+    backgroundColor: '#252525',
+    marginHorizontal: 3,
+  },
+  turBtnGelir: { backgroundColor: '#1b4d2b' },
+  turBtnGider: { backgroundColor: '#4a1515' },
+  turBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 12 },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 6, gap: 10 },
+  cancelBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8, backgroundColor: '#2a2a2a' },
+  cancelBtnText: { color: '#ccc', fontWeight: '600', fontSize: 13 },
+  saveBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, backgroundColor: '#6d121e' },
+  saveBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
+});
