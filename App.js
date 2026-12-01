@@ -6,7 +6,6 @@ import {
   View,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   StatusBar,
   Animated,
   Easing,
@@ -18,6 +17,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
+const MULK_TIPLERI = ['Daire', 'Villa', 'Konut', 'Arsa', 'Tarla', 'Zeytinlik', 'Kat Karşılığı'];
+const ODA_SECENEKLERI = ['1+1', '2+1', '3+1', '4+1', 'Farketmez'];
+const ONERI_MAHALLELER = ['Pelitköy', 'Karaağaç', 'Ören', 'İskele', 'Merkez', 'Bademalanı'];
+
 function MainApp() {
   const insets = useSafeAreaInsets();
   const [isLoading, setIsLoading] = useState(true);
@@ -27,7 +30,8 @@ function MainApp() {
 
   // Portföy Gelişmiş Filtre State'leri
   const [secilenIslemFiltresi, setSecilenIslemFiltresi] = useState('Tümü'); // 'Tümü', 'Satılık', 'Kiralık'
-  const [secilenTipFiltresi, setSecilenTipFiltresi] = useState('Tümü'); // 'Tümü', 'Arsa', 'Zeytinlik', 'Tarla', 'Villa', 'Daire', 'Kat Karşılığı', 'İmarsiz Arsa'
+  const [secilenTipFiltresi, setSecilenTipFiltresi] = useState('Tümü');
+  const [secilenOdaFiltresi, setSecilenOdaFiltresi] = useState('Tümü');
 
   // Modal State'leri
   const [modalVisible, setModalVisible] = useState(false);
@@ -39,6 +43,11 @@ function MainApp() {
   const [mulkKategori, setMulkKategori] = useState('Satılık'); // 'Satılık' veya 'Kiralık'
   const [talepKategori, setTalepKategori] = useState('Satılık'); // 'Satılık' veya 'Kiralık'
   const [seciliBankaId, setSeciliBankaId] = useState('');
+
+  // Detaylı Portföy & Talep Seçim State'leri
+  const [mahalleInput, setMahalleInput] = useState('');
+  const [tipSecimi, setTipSecimi] = useState('Daire');
+  const [odaSecimi, setOdaSecimi] = useState('2+1');
 
   // Grafik Tooltip Seçili Ay State'i
   const [seciliAyIndex, setSeciliAyIndex] = useState(new Date().getMonth());
@@ -151,7 +160,7 @@ function MainApp() {
   const yedegiDisariAktar = async () => {
     try {
       const tumVeriler = {
-        versiyon: "1.0.0",
+        versiyon: "1.0.6",
         tarih: new Date().toISOString(),
         krediler: kredilerListesi,
         bankalar: bankalarListesi,
@@ -165,26 +174,42 @@ function MainApp() {
       const d = new Date();
       const dosyaAdi = `patron_yedek_${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}.json`;
 
-      const baseDir = FileSystem.cacheDirectory || FileSystem.documentDirectory;
-      if (!baseDir) {
-        Alert.alert("Hata", "Cihazda erişilebilir depolama dizini bulunamadı.");
-        return;
+      const adayDizinler = [
+        FileSystem.cacheDirectory,
+        FileSystem.documentDirectory,
+        FileSystem.Paths?.cache?.uri,
+        FileSystem.Paths?.document?.uri,
+      ].filter((dir) => typeof dir === 'string' && dir.length > 0);
+
+      let yazilanUri = null;
+      for (const dir of adayDizinler) {
+        try {
+          const normalizedDir = dir.endsWith('/') ? dir : `${dir}/`;
+          const candidateUri = `${normalizedDir}${dosyaAdi}`;
+          await FileSystem.writeAsStringAsync(candidateUri, jsonString, {
+            encoding: FileSystem.EncodingType.UTF8,
+          });
+          const info = await FileSystem.getInfoAsync(candidateUri);
+          if (info.exists && (info.size ?? 0) > 0) {
+            yazilanUri = candidateUri;
+            break;
+          }
+        } catch (innerErr) {
+          console.log('Dizin deneme hatası:', dir, innerErr);
+        }
       }
 
-      const fileUri = `${baseDir}${dosyaAdi}`;
-      await FileSystem.writeAsStringAsync(fileUri, jsonString, {
-        encoding: FileSystem.EncodingType.UTF8,
-      });
-
-      const fileInfo = await FileSystem.getInfoAsync(fileUri);
-      if (!fileInfo.exists || (fileInfo.size ?? 0) === 0) {
-        Alert.alert("Hata", "Yedek dosyası oluşturulamadı veya boş oluştu.");
+      if (!yazilanUri) {
+        Alert.alert(
+          "Depolama Uyarısı",
+          "Cihazda dosya yazılabilir dizin bulunamadı."
+        );
         return;
       }
 
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
-        await Sharing.shareAsync(fileUri, {
+        await Sharing.shareAsync(yazilanUri, {
           mimeType: "application/json",
           dialogTitle: `${dosyaAdi} dosyasını kaydet veya paylaş`,
           UTI: "public.json",
@@ -192,7 +217,7 @@ function MainApp() {
       } else {
         Alert.alert(
           "📦 PATRON Yedekleme Başarılı",
-          `Yedek dosyası oluşturuldu:\n\n📁 ${dosyaAdi}\n📍 ${fileUri}`
+          `Yedek dosyası oluşturuldu:\n\n📁 ${dosyaAdi}\n📍 ${yazilanUri}`
         );
       }
     } catch (err) {
@@ -231,32 +256,68 @@ function MainApp() {
   const isKarda = netMevcutDurum >= 0;
   const grafikAnaRenk = isKarda ? '#00ff7f' : '#ff4d4d';
 
-  // 1'e 1 BİREBİR EŞLEŞME MOTORU
-  const gecerliEslesmeBul = () => {
-    for (let talep of taleplerListesi) {
-      for (let mulk of mulklerListesi) {
-        const talepTipTemiz = (talep.tip || 'Konut').trim().toLowerCase();
-        const mulkTipTemiz = (mulk.tip || 'Konut').trim().toLowerCase();
-        const talepIslemTemiz = (talep.islemTipi || 'Satılık').trim().toLowerCase();
-        const mulkIslemTemiz = (mulk.islemTipi || 'Satılık').trim().toLowerCase();
+  // NOKTA ATIŞI PORTFÖY & TALEP EŞLEŞME MOTORU
+  const enIyiEslesmeBul = () => {
+    let enIyi = null;
+    let enYuksekSkor = 0;
 
-        const tipEslesiyor = talepTipTemiz === mulkTipTemiz;
-        const islemEslesiyor = talepIslemTemiz === mulkIslemTemiz;
-        const butceYeterli = Number(talep.butce || 0) >= Number(mulk.fiyat || 0);
+    for (const talep of taleplerListesi) {
+      for (const mulk of mulklerListesi) {
+        const talepIslem = (talep.islemTipi || 'Satılık').trim().toLowerCase();
+        const mulkIslem = (mulk.islemTipi || 'Satılık').trim().toLowerCase();
+        if (talepIslem !== mulkIslem) continue;
 
-        if (tipEslesiyor && islemEslesiyor && butceYeterli) {
-          return { talep, mulk };
+        const talepTip = (talep.tip || 'Daire').trim().toLowerCase();
+        const mulkTip = (mulk.tip || 'Daire').trim().toLowerCase();
+        if (talepTip !== mulkTip) continue;
+
+        const talepButce = Number(talep.butce || 0);
+        const mulkFiyat = Number(mulk.fiyat || 0);
+        if (talepButce < mulkFiyat) continue;
+
+        let skor = 50;
+
+        const talepMahalle = (talep.mahalle || talep.bolge || '').trim().toLowerCase();
+        const mulkMahalle = (mulk.mahalle || '').trim().toLowerCase();
+        const mahalleUyumu =
+          !talepMahalle ||
+          talepMahalle === 'genel' ||
+          talepMahalle === 'farketmez' ||
+          !mulkMahalle ||
+          mulkMahalle.includes(talepMahalle) ||
+          talepMahalle.includes(mulkMahalle);
+
+        if (talepMahalle && mulkMahalle && mahalleUyumu) {
+          skor += 25;
+        }
+
+        const talepOda = (talep.odaSayisi || 'Farketmez').trim().toLowerCase();
+        const mulkOda = (mulk.odaSayisi || 'Farketmez').trim().toLowerCase();
+        const odaUyumu =
+          talepOda === 'farketmez' ||
+          mulkOda === 'farketmez' ||
+          talepOda === mulkOda;
+
+        if (!odaUyumu) continue;
+        if (talepOda !== 'farketmez' && mulkOda !== 'farketmez' && talepOda === mulkOda) {
+          skor += 25;
+        }
+
+        if (skor > enYuksekSkor) {
+          enYuksekSkor = skor;
+          enIyi = { talep, mulk, skor };
         }
       }
     }
-    return null;
+
+    return enIyi;
   };
 
-  const aktifEslesme = gecerliEslesmeBul();
+  const aktifEslesme = enIyiEslesmeBul();
 
   // 12 AYLIK VERİ
   const aylarListesi = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
-  const baslangicAyiIndex = 10; // Kasım
+  const baslangicAyiIndex = 10;
 
   const aylikNakitVerileri = aylarListesi.map((_, index) => {
     if (index < baslangicAyiIndex) return 0;
@@ -304,6 +365,22 @@ function MainApp() {
     setModalVisible(true);
   };
 
+  const formuSifirla = () => {
+    setInput1('');
+    setInput2('');
+    setInput3('');
+    setInput4('');
+    setInput5('');
+    setMahalleInput('');
+    setTipSecimi('Daire');
+    setOdaSecimi('2+1');
+    setIslemTarihiInput('');
+    setMulkKategori('Satılık');
+    setTalepKategori('Satılık');
+    setDuzenleId(null);
+    setModalVisible(false);
+  };
+
   const kaydetVeyaGuncelle = () => {
     if (!input1.trim()) {
       Alert.alert('Eksik Bilgi', 'Lütfen temel alanı doldurunuz.');
@@ -341,7 +418,7 @@ function MainApp() {
       const yeniIslem = {
         id: Date.now().toString(),
         tur: islemTuru,
-        aciklama: input1,
+        aciklama: input1.trim(),
         tutar: Math.abs(tutarSayi),
         bankaId: hedefBanka.id,
         bankaAdi: hedefBanka.isim,
@@ -355,13 +432,111 @@ function MainApp() {
       return;
     }
 
+    if (modalType === 'mulk') {
+      const fiyatSayi = sayiCoz(input3);
+      const mahalleTemiz = mahalleInput.trim() || 'Merkez';
+      const odaTemiz = tipSecimi === 'Arsa' || tipSecimi === 'Tarla' || tipSecimi === 'Zeytinlik' ? 'Arsa/Arazi' : odaSecimi;
+      const detayOzeti = [
+        mahalleTemiz,
+        odaTemiz !== 'Arsa/Arazi' ? odaTemiz : null,
+        input4.trim() || null,
+      ]
+        .filter(Boolean)
+        .join(' • ');
+
+      if (duzenleId) {
+        const yeni = mulklerListesi.map((x) =>
+          x.id === duzenleId
+            ? {
+                ...x,
+                baslik: input1.trim(),
+                mahalle: mahalleTemiz,
+                tip: tipSecimi,
+                odaSayisi: odaTemiz,
+                islemTipi: mulkKategori,
+                fiyat: fiyatSayi,
+                detay: detayOzeti || 'Özel mülk',
+              }
+            : x
+        );
+        setMulklerListesi(yeni);
+        veriKaydet('@patron_mulkler_v3', yeni);
+      } else {
+        const yeni = [
+          ...mulklerListesi,
+          {
+            id: Date.now().toString(),
+            baslik: input1.trim(),
+            mahalle: mahalleTemiz,
+            tip: tipSecimi,
+            odaSayisi: odaTemiz,
+            islemTipi: mulkKategori,
+            fiyat: fiyatSayi,
+            detay: detayOzeti || 'Özel portföy',
+          },
+        ];
+        setMulklerListesi(yeni);
+        veriKaydet('@patron_mulkler_v3', yeni);
+      }
+      formuSifirla();
+      return;
+    }
+
+    if (modalType === 'talep') {
+      const butceSayi = sayiCoz(input3);
+      const mahalleTemiz = mahalleInput.trim() || 'Genel';
+      const odaTemiz = tipSecimi === 'Arsa' || tipSecimi === 'Tarla' || tipSecimi === 'Zeytinlik' ? 'Arsa/Arazi' : odaSecimi;
+      const detayOzeti = `${mahalleTemiz} • ${talepKategori} ${tipSecimi}${
+        odaTemiz !== 'Arsa/Arazi' ? ` • ${odaTemiz}` : ''
+      }`;
+
+      if (duzenleId) {
+        const yeni = taleplerListesi.map((x) =>
+          x.id === duzenleId
+            ? {
+                ...x,
+                musteri: input1.trim(),
+                mahalle: mahalleTemiz,
+                bolge: mahalleTemiz,
+                islemTipi: talepKategori,
+                tip: tipSecimi,
+                odaSayisi: odaTemiz,
+                butce: butceSayi,
+                detay: detayOzeti,
+              }
+            : x
+        );
+        setTaleplerListesi(yeni);
+        veriKaydet('@patron_talepler_v3', yeni);
+      } else {
+        const yeni = [
+          ...taleplerListesi,
+          {
+            id: Date.now().toString(),
+            musteri: input1.trim(),
+            mahalle: mahalleTemiz,
+            bolge: mahalleTemiz,
+            islemTipi: talepKategori,
+            tip: tipSecimi,
+            odaSayisi: odaTemiz,
+            butce: butceSayi,
+            detay: detayOzeti,
+          },
+        ];
+        setTaleplerListesi(yeni);
+        veriKaydet('@patron_talepler_v3', yeni);
+      }
+      formuSifirla();
+      return;
+    }
+
     if (duzenleId) {
       if (modalType === 'kredi') {
         const yeni = kredilerListesi.map((x) =>
           x.id === duzenleId
             ? {
                 ...x,
-                baslik: input1,
+                baslik: input1.trim(),
                 tutar: sayiCoz(input2),
                 toplamTaksit: input3 || '12',
                 mevcutTaksit: input4 || '1',
@@ -374,48 +549,17 @@ function MainApp() {
       } else if (modalType === 'banka') {
         const yeni = bankalarListesi.map((x) =>
           x.id === duzenleId
-            ? { ...x, isim: input1, bakiye: sayiCoz(input2), kmh: sayiCoz(input3) }
+            ? { ...x, isim: input1.trim(), bakiye: sayiCoz(input2), kmh: sayiCoz(input3) }
             : x
         );
         setBankalarListesi(yeni);
         veriKaydet('@patron_bankalar_v3', yeni);
       } else if (modalType === 'alacakli') {
         const yeni = alacaklilarListesi.map((x) =>
-          x.id === duzenleId ? { ...x, isim: input1, tutar: sayiCoz(input2) } : x
+          x.id === duzenleId ? { ...x, isim: input1.trim(), tutar: sayiCoz(input2) } : x
         );
         setAlacaklilarListesi(yeni);
         veriKaydet('@patron_alacaklilar_v3', yeni);
-      } else if (modalType === 'mulk') {
-        const yeni = mulklerListesi.map((x) =>
-          x.id === duzenleId
-            ? {
-                ...x,
-                baslik: input1,
-                tip: input2 || 'Daire',
-                islemTipi: mulkKategori,
-                fiyat: sayiCoz(input3),
-                detay: input4 || 'Özel mülk',
-              }
-            : x
-        );
-        setMulklerListesi(yeni);
-        veriKaydet('@patron_mulkler_v3', yeni);
-      } else if (modalType === 'talep') {
-        const yeni = taleplerListesi.map((x) =>
-          x.id === duzenleId
-            ? {
-                ...x,
-                musteri: input1,
-                bolge: input2 || 'Genel',
-                islemTipi: talepKategori,
-                tip: input4 || 'Daire',
-                butce: sayiCoz(input3),
-                detay: `${input2 || 'Merkez'} - ${talepKategori} ${input4 || 'Daire'} Talebi`,
-              }
-            : x
-        );
-        setTaleplerListesi(yeni);
-        veriKaydet('@patron_talepler_v3', yeni);
       }
     } else {
       const id = Date.now().toString();
@@ -424,7 +568,7 @@ function MainApp() {
           ...kredilerListesi,
           {
             id,
-            baslik: input1,
+            baslik: input1.trim(),
             tutar: sayiCoz(input2),
             toplamTaksit: input3 || '12',
             mevcutTaksit: input4 || '1',
@@ -436,60 +580,18 @@ function MainApp() {
       } else if (modalType === 'banka') {
         const yeni = [
           ...bankalarListesi,
-          { id, isim: input1, bakiye: sayiCoz(input2), kmh: sayiCoz(input3) },
+          { id, isim: input1.trim(), bakiye: sayiCoz(input2), kmh: sayiCoz(input3) },
         ];
         setBankalarListesi(yeni);
         veriKaydet('@patron_bankalar_v3', yeni);
       } else if (modalType === 'alacakli') {
-        const yeni = [...alacaklilarListesi, { id, isim: input1, tutar: sayiCoz(input2) }];
+        const yeni = [...alacaklilarListesi, { id, isim: input1.trim(), tutar: sayiCoz(input2) }];
         setAlacaklilarListesi(yeni);
         veriKaydet('@patron_alacaklilar_v3', yeni);
-      } else if (modalType === 'mulk') {
-        const yeni = [
-          ...mulklerListesi,
-          {
-            id,
-            baslik: input1,
-            tip: input2 || 'Daire',
-            islemTipi: mulkKategori,
-            fiyat: sayiCoz(input3),
-            detay: input4 || 'Özel portföy',
-          },
-        ];
-        setMulklerListesi(yeni);
-        veriKaydet('@patron_mulkler_v3', yeni);
-      } else if (modalType === 'talep') {
-        const yeni = [
-          ...taleplerListesi,
-          {
-            id,
-            musteri: input1,
-            bolge: input2 || 'Genel',
-            islemTipi: talepKategori,
-            tip: input4 || 'Daire',
-            butce: sayiCoz(input3),
-            detay: `${input2 || 'Merkez'} - ${talepKategori} ${input4 || 'Daire'} Talebi`,
-          },
-        ];
-        setTaleplerListesi(yeni);
-        veriKaydet('@patron_talepler_v3', yeni);
       }
     }
 
     formuSifirla();
-  };
-
-  const formuSifirla = () => {
-    setInput1('');
-    setInput2('');
-    setInput3('');
-    setInput4('');
-    setInput5('');
-    setIslemTarihiInput('');
-    setMulkKategori('Satılık');
-    setTalepKategori('Satılık');
-    setDuzenleId(null);
-    setModalVisible(false);
   };
 
   const duzenleAc = (type, item) => {
@@ -509,17 +611,20 @@ function MainApp() {
       setInput1(item.isim);
       setInput2(noktaKoy(item.tutar));
     } else if (type === 'mulk') {
-      setInput1(item.baslik);
-      setInput2(item.tip);
+      setInput1(item.baslik || '');
+      setMahalleInput(item.mahalle || '');
+      setTipSecimi(item.tip || 'Daire');
+      setOdaSecimi(item.odaSayisi || '2+1');
       setMulkKategori(item.islemTipi || 'Satılık');
       setInput3(noktaKoy(item.fiyat));
-      setInput4(item.detay);
+      setInput4(item.detay || '');
     } else if (type === 'talep') {
-      setInput1(item.musteri);
-      setInput2(item.bolge);
+      setInput1(item.musteri || '');
+      setMahalleInput(item.mahalle || item.bolge || '');
+      setTipSecimi(item.tip || 'Daire');
+      setOdaSecimi(item.odaSayisi || '2+1');
       setTalepKategori(item.islemTipi || 'Satılık');
       setInput3(noktaKoy(item.butce));
-      setInput4(item.tip || 'Daire');
     }
     setModalVisible(true);
   };
@@ -574,12 +679,15 @@ function MainApp() {
     const tipUyum =
       secilenTipFiltresi === 'Tümü' ||
       (m.tip || 'Daire').trim().toLowerCase() === secilenTipFiltresi.trim().toLowerCase();
-    return islemUyum && tipUyum;
+    const odaUyum =
+      secilenOdaFiltresi === 'Tümü' ||
+      (m.odaSayisi || '').trim().toLowerCase() === secilenOdaFiltresi.trim().toLowerCase();
+    return islemUyum && tipUyum && odaUyum;
   });
 
   if (isLoading) {
     return (
-      <View style={styles.splashContainer}>
+      <View style={[styles.splashContainer, { paddingTop: insets.top }]}>
         <StatusBar barStyle="light-content" backgroundColor="#0A0A0A" />
         <Animated.View style={{ opacity: fadeAnim, alignItems: 'center' }}>
           <Text style={styles.splashSub}>TOCO TİCARET OFİSİ</Text>
@@ -599,7 +707,7 @@ function MainApp() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
       <StatusBar barStyle="light-content" backgroundColor="#121212" />
 
       {/* Üst Başlık */}
@@ -625,15 +733,16 @@ function MainApp() {
           <View>
             {aktifEslesme ? (
               <View style={styles.alertCard}>
-                <Text style={styles.alertTitle}>🎯 YENİ PORTFÖY &amp; TALEP EŞLEŞMESİ</Text>
+                <Text style={styles.alertTitle}>🎯 NOKTA ATIŞI EŞLEŞME (Uyum: %{aktifEslesme.skor})</Text>
                 <Text style={styles.alertDesc}>
-- {aktifEslesme.talep.musteri} ({aktifEslesme.talep.bolge} - Bütçe: {paraGoster(aktifEslesme.talep.butce)}) {aktifEslesme.talep.islemTipi} {aktifEslesme.talep.tip || 'Daire'} talebi, "{aktifEslesme.mulk.baslik}" portföyünüzle 1'e 1 eşleşti!
+                  • {aktifEslesme.talep.musteri} ({aktifEslesme.talep.mahalle || aktifEslesme.talep.bolge} • Bütçe: {paraGoster(aktifEslesme.talep.butce)}) {aktifEslesme.talep.islemTipi} {aktifEslesme.talep.tip}
+                  {aktifEslesme.talep.odaSayisi && aktifEslesme.talep.odaSayisi !== 'Arsa/Arazi' ? ` (${aktifEslesme.talep.odaSayisi})` : ''} talebi, "{aktifEslesme.mulk.baslik}" ({paraGoster(aktifEslesme.mulk.fiyat)}) ile birebir eşleşti!
                 </Text>
               </View>
             ) : (
               <View style={styles.emptyCardNotice}>
                 <Text style={styles.emptyNoticeText}>
-                  Aktif 1'e 1 mülk/talep eşleşmesi yok (Tip, işlem ve bütçe uyumu aranır).
+                  Aktif nokta atışı mülk/talep eşleşmesi yok (İşlem, tip, oda/mahalle ve bütçe uyumu aranır).
                 </Text>
               </View>
             )}
@@ -642,7 +751,7 @@ function MainApp() {
               <View style={styles.warningCard}>
                 <Text style={styles.warningTitle}>🔔 YAKLAŞAN KREDİ ÖDEMESİ</Text>
                 <Text style={styles.warningDesc}>
-- {kredilerListesi[0].baslik}: {paraGoster(kredilerListesi[0].tutar)} (
+                  • {kredilerListesi[0].baslik}: {paraGoster(kredilerListesi[0].tutar)} (
                   {kredilerListesi[0].mevcutTaksit}/{kredilerListesi[0].toplamTaksit} Taksit -{' '}
                   {kredilerListesi[0].odemeTarihi})
                 </Text>
@@ -688,7 +797,7 @@ function MainApp() {
               <Text style={styles.secondaryButtonText}>🏢 Gayrimenkul Portföy &amp; Talep Listesi</Text>
             </TouchableOpacity>
             <View style={styles.statusBox}>
-              <Text style={styles.statusText}>● Yerel Veri &amp; Canlı Eşleşme Motoru Aktif</Text>
+              <Text style={styles.statusText}>● Yerel Veri &amp; Nokta Atışı Eşleşme Motoru Aktif</Text>
             </View>
           </View>
         )}
@@ -1017,7 +1126,7 @@ function MainApp() {
                 </ScrollView>
 
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-                  {['Tümü', 'Daire', 'Villa', 'Arsa', 'Tarla', 'Zeytinlik', 'Kat Karşılığı'].map((t) => (
+                  {['Tümü', ...MULK_TIPLERI].map((t) => (
                     <TouchableOpacity
                       key={t}
                       style={[styles.filterChip, secilenTipFiltresi === t && styles.filterChipActive]}
@@ -1025,6 +1134,20 @@ function MainApp() {
                     >
                       <Text style={[styles.filterChipText, secilenTipFiltresi === t && styles.filterChipTextActive]}>
                         {t}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
+                  {['Tümü', '1+1', '2+1', '3+1', '4+1'].map((o) => (
+                    <TouchableOpacity
+                      key={o}
+                      style={[styles.filterChip, secilenOdaFiltresi === o && styles.filterChipActive]}
+                      onPress={() => setSecilenOdaFiltresi(o)}
+                    >
+                      <Text style={[styles.filterChipText, secilenOdaFiltresi === o && styles.filterChipTextActive]}>
+                        {o}
                       </Text>
                     </TouchableOpacity>
                   ))}
@@ -1040,8 +1163,11 @@ function MainApp() {
                         <Text style={styles.cardAmountGreen}>{paraGoster(item.fiyat)}</Text>
                       </View>
                       <Text style={styles.cardSub}>
-                        {item.islemTipi || 'Satılık'} • {item.tip || 'Daire'} • {item.detay}
+                        {item.islemTipi || 'Satılık'} • {item.tip || 'Daire'}
+                        {item.odaSayisi && item.odaSayisi !== 'Arsa/Arazi' ? ` • ${item.odaSayisi}` : ''}
+                        {item.mahalle ? ` • ${item.mahalle}` : ''}
                       </Text>
+                      {item.detay ? <Text style={styles.cardSub}>{item.detay}</Text> : null}
                       <View style={styles.cardActions}>
                         <TouchableOpacity onPress={() => duzenleAc('mulk', item)}>
                           <Text style={styles.editText}>Düzenle</Text>
@@ -1065,7 +1191,12 @@ function MainApp() {
                         <Text style={styles.cardTitle}>📌 {item.musteri}</Text>
                         <Text style={styles.cardAmountYellow}>Bütçe: {paraGoster(item.butce)}</Text>
                       </View>
-                      <Text style={styles.cardSub}>{item.detay}</Text>
+                      <Text style={styles.cardSub}>
+                        {item.detay ||
+                          `${item.mahalle || item.bolge || 'Genel'} • ${item.islemTipi || 'Satılık'} ${
+                            item.tip || 'Daire'
+                          }${item.odaSayisi && item.odaSayisi !== 'Arsa/Arazi' ? ` • ${item.odaSayisi}` : ''}`}
+                      </Text>
                       <View style={styles.cardActions}>
                         <TouchableOpacity onPress={() => duzenleAc('talep', item)}>
                           <Text style={styles.editText}>Düzenle</Text>
@@ -1089,7 +1220,7 @@ function MainApp() {
             <View style={styles.card}>
               <Text style={styles.settingCardTitle}>📦 Programı Yedekle (Dışa Aktar)</Text>
               <Text style={styles.cardSub}>
-                Tüm banka, kasa, kredi, mülk ve talep verilerinizi telefonunuza günün tarihiyle yedekleyin. Oluşan JSON dosyasını dilediğiniz gibi mail ile gönderebilir veya flash belleğe alabilirsiniz.
+                Tüm banka, kasa, kredi, mülk ve talep verilerinizi günün tarihiyle JSON dosyası olarak oluşturun ve paylaşım menüsünden Drive veya Dosyalarım uygulamasına kaydedin.
               </Text>
               <TouchableOpacity style={styles.backupButton} onPress={yedegiDisariAktar}>
                 <Text style={styles.backupButtonText}>💾 Yedek Dosyası Oluştur ve Kaydet</Text>
@@ -1108,7 +1239,7 @@ function MainApp() {
 
             <View style={styles.footerInfo}>
               <Text style={styles.footerText}>TOCO Ticaret Ofisi - PATRON</Text>
-              <Text style={styles.footerSubText}>Sürüm v1.0.5 (Build 6)</Text>
+              <Text style={styles.footerSubText}>Sürüm v1.0.6</Text>
               <Text style={styles.footerSubText}>Tüm Hakları Saklıdır © 2026</Text>
             </View>
           </View>
@@ -1142,216 +1273,256 @@ function MainApp() {
       {/* Ekleme / Düzenleme Modalı */}
       <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={formuSifirla}>
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>
-              {modalType === 'islem'
-                ? islemTuru === 'gelir'
-                  ? '+ Gelir Hareketi Ekle'
-                  : '- Gider Hareketi Ekle'
-                : duzenleId
-                ? 'Kaydı Düzenle'
-                : 'Yeni Kayıt Ekle'}
-            </Text>
-
-            {modalType === 'islem' && (
-              <View style={styles.row}>
-                <TouchableOpacity
-                  style={[styles.turBtn, islemTuru === 'gelir' && styles.turBtnGelir]}
-                  onPress={() => setIslemTuru('gelir')}
-                >
-                  <Text style={styles.turBtnText}>Gelir (+)</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.turBtn, islemTuru === 'gider' && styles.turBtnGider]}
-                  onPress={() => setIslemTuru('gider')}
-                >
-                  <Text style={styles.turBtnText}>Gider (-)</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            <TextInput
-              style={styles.input}
-              placeholder={
-                modalType === 'islem'
-                  ? 'Açıklama (Örn: Komisyon Geliri, Kira)'
-                  : modalType === 'banka'
-                  ? 'Banka Adı (Örn: Ziraat)'
-                  : modalType === 'alacakli'
-                  ? 'Müşteri / Alacaklı Adı'
+          <ScrollView contentContainerStyle={styles.modalScrollContent}>
+            <View style={styles.modalBox}>
+              <Text style={styles.modalTitle}>
+                {modalType === 'islem'
+                  ? islemTuru === 'gelir'
+                    ? '+ Gelir Hareketi Ekle'
+                    : '- Gider Hareketi Ekle'
                   : modalType === 'mulk'
-                  ? 'Mülk Başlığı (Örn: Burhaniye Zeytinlik)'
+                  ? duzenleId
+                    ? 'Mülkü Düzenle'
+                    : '+ Yeni Mülk Ekle'
                   : modalType === 'talep'
-                  ? 'Müşteri Adı Soyadı'
-                  : 'Kredi Başlığı'
-              }
-              placeholderTextColor="#777"
-              value={input1}
-              onChangeText={setInput1}
-            />
+                  ? duzenleId
+                    ? 'Talebi Düzenle'
+                    : '+ Yeni Müşteri Talebi Ekle'
+                  : duzenleId
+                  ? 'Kaydı Düzenle'
+                  : 'Yeni Kayıt Ekle'}
+              </Text>
 
-            <TextInput
-              style={styles.input}
-              placeholder={
-                modalType === 'talep'
-                  ? 'Bölge (Örn: Burhaniye / Pelitköy)'
-                  : 'Tutar / Bakiye (Örn: 150000)'
-              }
-              placeholderTextColor="#777"
-              keyboardType={modalType === 'talep' ? 'default' : 'numeric'}
-              value={input2}
-              onChangeText={(val) => setInput2(modalType === 'talep' ? val : noktaKoy(val))}
-            />
+              {modalType === 'islem' && (
+                <View style={styles.row}>
+                  <TouchableOpacity
+                    style={[styles.turBtn, islemTuru === 'gelir' && styles.turBtnGelir]}
+                    onPress={() => setIslemTuru('gelir')}
+                  >
+                    <Text style={styles.turBtnText}>Gelir (+)</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.turBtn, islemTuru === 'gider' && styles.turBtnGider]}
+                    onPress={() => setIslemTuru('gider')}
+                  >
+                    <Text style={styles.turBtnText}>Gider (-)</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
-            {modalType === 'islem' && (
-              <>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
-                  {bankalarListesi.map((b) => (
-                    <TouchableOpacity
-                      key={b.id}
-                      style={[styles.filterChip, seciliBankaId === b.id && styles.filterChipActive]}
-                      onPress={() => setSeciliBankaId(b.id)}
-                    >
-                      <Text style={[styles.filterChipText, seciliBankaId === b.id && styles.filterChipTextActive]}>
-                        {b.isim}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Tarih (GG.AA.YYYY)"
-                  placeholderTextColor="#777"
-                  value={islemTarihiInput}
-                  onChangeText={setIslemTarihiInput}
-                />
-              </>
-            )}
-
-            {modalType === 'banka' && (
               <TextInput
                 style={styles.input}
-                placeholder="KMH Limiti (Opsiyonel)"
+                placeholder={
+                  modalType === 'islem'
+                    ? 'Açıklama (Örn: Komisyon Geliri, Kira)'
+                    : modalType === 'banka'
+                    ? 'Banka Adı (Örn: Ziraat)'
+                    : modalType === 'alacakli'
+                    ? 'Müşteri / Alacaklı Adı'
+                    : modalType === 'mulk'
+                    ? 'Mülk Başlığı (Örn: Ören Yolu Köşe Daire)'
+                    : modalType === 'talep'
+                    ? 'Müşteri Adı Soyadı'
+                    : 'Kredi Başlığı'
+                }
                 placeholderTextColor="#777"
-                keyboardType="numeric"
-                value={input3}
-                onChangeText={(val) => setInput3(noktaKoy(val))}
+                value={input1}
+                onChangeText={setInput1}
               />
-            )}
 
-            {modalType === 'kredi' && (
-              <>
+              {modalType !== 'mulk' && modalType !== 'talep' && (
                 <TextInput
                   style={styles.input}
-                  placeholder="Toplam Taksit Sayısı (Örn: 12)"
+                  placeholder="Tutar / Bakiye (Örn: 150000)"
                   placeholderTextColor="#777"
                   keyboardType="numeric"
-                  value={input3}
-                  onChangeText={setInput3}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Mevcut Taksit (Örn: 1)"
-                  placeholderTextColor="#777"
-                  keyboardType="numeric"
-                  value={input4}
-                  onChangeText={setInput4}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Ödeme Günü / Tarihi"
-                  placeholderTextColor="#777"
-                  value={input5}
-                  onChangeText={setInput5}
-                />
-              </>
-            )}
-
-            {modalType === 'mulk' && (
-              <>
-                <View style={styles.row}>
-                  {['Satılık', 'Kiralık'].map((kat) => (
-                    <TouchableOpacity
-                      key={kat}
-                      style={[styles.filterChip, mulkKategori === kat && styles.filterChipActive]}
-                      onPress={() => setMulkKategori(kat)}
-                    >
-                      <Text style={[styles.filterChipText, mulkKategori === kat && styles.filterChipTextActive]}>
-                        {kat}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Fiyat (TL)"
-                  placeholderTextColor="#777"
-                  keyboardType="numeric"
-                  value={input3}
-                  onChangeText={(val) => setInput3(noktaKoy(val))}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Mülk Tipi (Daire, Villa, Arsa, Tarla, Zeytinlik)"
-                  placeholderTextColor="#777"
                   value={input2}
-                  onChangeText={setInput2}
+                  onChangeText={(val) => setInput2(noktaKoy(val))}
                 />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Açıklama / Detay"
-                  placeholderTextColor="#777"
-                  value={input4}
-                  onChangeText={setInput4}
-                />
-              </>
-            )}
+              )}
 
-            {modalType === 'talep' && (
-              <>
-                <View style={styles.row}>
-                  {['Satılık', 'Kiralık'].map((kat) => (
-                    <TouchableOpacity
-                      key={kat}
-                      style={[styles.filterChip, talepKategori === kat && styles.filterChipActive]}
-                      onPress={() => setTalepKategori(kat)}
-                    >
-                      <Text style={[styles.filterChipText, talepKategori === kat && styles.filterChipTextActive]}>
-                        {kat}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+              {modalType === 'islem' && (
+                <>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                    {bankalarListesi.map((b) => (
+                      <TouchableOpacity
+                        key={b.id}
+                        style={[styles.filterChip, seciliBankaId === b.id && styles.filterChipActive]}
+                        onPress={() => setSeciliBankaId(b.id)}
+                      >
+                        <Text style={[styles.filterChipText, seciliBankaId === b.id && styles.filterChipTextActive]}>
+                          {b.isim}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Tarih (GG.AA.YYYY)"
+                    placeholderTextColor="#777"
+                    value={islemTarihiInput}
+                    onChangeText={setIslemTarihiInput}
+                  />
+                </>
+              )}
+
+              {modalType === 'banka' && (
                 <TextInput
                   style={styles.input}
-                  placeholder="Bütçe (TL)"
+                  placeholder="KMH Limiti (Opsiyonel)"
                   placeholderTextColor="#777"
                   keyboardType="numeric"
                   value={input3}
                   onChangeText={(val) => setInput3(noktaKoy(val))}
                 />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Aranan Tip (Daire, Villa, Arsa, Tarla, Zeytinlik)"
-                  placeholderTextColor="#777"
-                  value={input4}
-                  onChangeText={setInput4}
-                />
-              </>
-            )}
+              )}
 
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.cancelBtn} onPress={formuSifirla}>
-                <Text style={styles.cancelBtnText}>İptal</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.saveBtn} onPress={kaydetVeyaGuncelle}>
-                <Text style={styles.saveBtnText}>Kaydet</Text>
-              </TouchableOpacity>
+              {modalType === 'kredi' && (
+                <>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Toplam Taksit Sayısı (Örn: 12)"
+                    placeholderTextColor="#777"
+                    keyboardType="numeric"
+                    value={input3}
+                    onChangeText={setInput3}
+                  />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Mevcut Taksit (Örn: 1)"
+                    placeholderTextColor="#777"
+                    keyboardType="numeric"
+                    value={input4}
+                    onChangeText={setInput4}
+                  />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Ödeme Günü / Tarihi"
+                    placeholderTextColor="#777"
+                    value={input5}
+                    onChangeText={setInput5}
+                  />
+                </>
+              )}
+
+              {(modalType === 'mulk' || modalType === 'talep') && (
+                <>
+                  <Text style={styles.fieldLabel}>İşlem Türü</Text>
+                  <View style={styles.row}>
+                    {['Satılık', 'Kiralık'].map((kat) => {
+                      const aktifKat = modalType === 'mulk' ? mulkKategori === kat : talepKategori === kat;
+                      return (
+                        <TouchableOpacity
+                          key={kat}
+                          style={[styles.choiceChip, aktifKat && styles.filterChipActive, { flex: 1, marginHorizontal: 3 }]}
+                          onPress={() =>
+                            modalType === 'mulk' ? setMulkKategori(kat) : setTalepKategori(kat)
+                          }
+                        >
+                          <Text style={[styles.filterChipText, aktifKat && styles.filterChipTextActive]}>
+                            {kat}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <Text style={styles.fieldLabel}>Mahalle / Bölge</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Mahalle girin veya aşağıdan seçin (Örn: Pelitköy)"
+                    placeholderTextColor="#777"
+                    value={mahalleInput}
+                    onChangeText={setMahalleInput}
+                  />
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                    {ONERI_MAHALLELER.map((mh) => {
+                      const secili = mahalleInput.trim().toLowerCase() === mh.toLowerCase();
+                      return (
+                        <TouchableOpacity
+                          key={mh}
+                          style={[styles.filterChip, secili && styles.filterChipActive]}
+                          onPress={() => setMahalleInput(mh)}
+                        >
+                          <Text style={[styles.filterChipText, secili && styles.filterChipTextActive]}>{mh}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+
+                  <Text style={styles.fieldLabel}>Mülk Tipi</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                    {MULK_TIPLERI.map((tp) => {
+                      const secili = tipSecimi === tp;
+                      return (
+                        <TouchableOpacity
+                          key={tp}
+                          style={[styles.filterChip, secili && styles.filterChipActive]}
+                          onPress={() => setTipSecimi(tp)}
+                        >
+                          <Text style={[styles.filterChipText, secili && styles.filterChipTextActive]}>{tp}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {!['Arsa', 'Tarla', 'Zeytinlik'].includes(tipSecimi) && (
+                    <>
+                      <Text style={styles.fieldLabel}>Oda Sayısı</Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                        {ODA_SECENEKLERI.map((od) => {
+                          const secili = odaSecimi === od;
+                          return (
+                            <TouchableOpacity
+                              key={od}
+                              style={[styles.filterChip, secili && styles.filterChipActive]}
+                              onPress={() => setOdaSecimi(od)}
+                            >
+                              <Text style={[styles.filterChipText, secili && styles.filterChipTextActive]}>{od}</Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </ScrollView>
+                    </>
+                  )}
+
+                  <Text style={styles.fieldLabel}>
+                    {modalType === 'mulk' ? 'Satış / Kira Fiyatı (TL)' : 'Maksimum Bütçe (TL)'}
+                  </Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder={modalType === 'mulk' ? 'Fiyat (Örn: 5750000)' : 'Bütçe (Örn: 6000000)'}
+                    placeholderTextColor="#777"
+                    keyboardType="numeric"
+                    value={input3}
+                    onChangeText={(val) => setInput3(noktaKoy(val))}
+                  />
+
+                  {modalType === 'mulk' && (
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Ek Not / Cephe / Mutfak (Opsiyonel)"
+                      placeholderTextColor="#777"
+                      value={input4}
+                      onChangeText={setInput4}
+                    />
+                  )}
+                </>
+              )}
+
+              <View style={styles.modalActions}>
+                <TouchableOpacity style={styles.cancelBtn} onPress={formuSifirla}>
+                  <Text style={styles.cancelBtnText}>İptal</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.saveBtn} onPress={kaydetVeyaGuncelle}>
+                  <Text style={styles.saveBtnText}>Kaydet</Text>
+                </TouchableOpacity>
+              </View>
             </View>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1610,9 +1781,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#303030',
   },
+  choiceChip: {
+    backgroundColor: '#1e1e1e',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#303030',
+  },
   filterChipActive: { backgroundColor: '#6d121e', borderColor: '#b32438' },
   filterChipText: { color: '#bbb', fontSize: 11, fontWeight: '600' },
   filterChipTextActive: { color: '#fff' },
+  fieldLabel: { color: '#bbb', fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: 2 },
 
   settingCardTitle: { color: '#fff', fontSize: 14, fontWeight: 'bold', marginBottom: 4 },
   backupButton: {
@@ -1647,6 +1828,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 16,
   },
+  modalScrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingVertical: 24,
+  },
   modalBox: {
     backgroundColor: '#1c1c1c',
     borderRadius: 14,
@@ -1677,7 +1863,7 @@ const styles = StyleSheet.create({
   turBtnGelir: { backgroundColor: '#1b4d2b' },
   turBtnGider: { backgroundColor: '#4a1515' },
   turBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 12 },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 6, gap: 10 },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 10, gap: 10 },
   cancelBtn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8, backgroundColor: '#2a2a2a' },
   cancelBtnText: { color: '#ccc', fontWeight: '600', fontSize: 13 },
   saveBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, backgroundColor: '#6d121e' },
