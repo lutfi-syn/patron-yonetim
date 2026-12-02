@@ -75,29 +75,101 @@ function MainApp() {
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const glowAnim = useRef(new Animated.Value(0.75)).current;
 
-  const noktaKoy = (val) => {
+  // Tutar Formatlayıcı: Eksi (-) ve Virgüllü Kuruş (,) Destekli
+  const tutarFormatla = (val) => {
     if (val === null || val === undefined || val === '') return '';
-    const strVal = val.toString();
-    const isNegative = strVal.startsWith('-');
-    const temiz = strVal.replace(/\D/g, '');
-    if (!temiz) return isNegative ? '-' : '';
-    const formatli = temiz.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-    return isNegative ? '-' + formatli : formatli;
+    let raw = val.toString().replace(/\s+/g, '');
+
+    const isNegative = raw.startsWith('-');
+    raw = raw.replace(/-/g, '');
+
+    // Kullanıcı nokta ile binlik girdiyse ve virgül yoksa temizle
+    const hasComma = raw.includes(',');
+    let tamKisimRaw = '';
+    let kurusKisimRaw = '';
+
+    if (hasComma) {
+      const parts = raw.split(',');
+      tamKisimRaw = parts[0].replace(/\D/g, '');
+      kurusKisimRaw = parts.slice(1).join('').replace(/\D/g, '').slice(0, 2);
+    } else {
+      tamKisimRaw = raw.replace(/\D/g, '');
+    }
+
+    if (!tamKisimRaw && !hasComma) {
+      return isNegative ? '-' : '';
+    }
+
+    const tamTemiz = (tamKisimRaw || '0').replace(/^0+(?=\d)/, '');
+    const tamFormatli = tamTemiz.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    const prefix = isNegative ? '-' : '';
+
+    if (hasComma) {
+      return `${prefix}${tamFormatli},${kurusKisimRaw}`;
+    }
+    return `${prefix}${tamFormatli}`;
   };
 
+  // Sayı Çözücü: Örn "-56.900,45" -> -56900.45
+  const sayiCoz = (str) => {
+    if (str === null || str === undefined || str === '') return 0;
+    let raw = str.toString().trim().replace(/\s+/g, '');
+    if (!raw || raw === '-') return 0;
+
+    const isNegative = raw.startsWith('-');
+    raw = raw.replace(/-/g, '');
+
+    let tamStr = '0';
+    let kurusStr = '';
+
+    if (raw.includes(',')) {
+      const parts = raw.split(',');
+      tamStr = parts[0].replace(/\D/g, '') || '0';
+      kurusStr = parts.slice(1).join('').replace(/\D/g, '').slice(0, 2);
+    } else {
+      tamStr = raw.replace(/\D/g, '') || '0';
+    }
+
+    const birlesik = kurusStr.length > 0 ? `${tamStr}.${kurusStr}` : tamStr;
+    const parsed = parseFloat(birlesik);
+    if (Number.isNaN(parsed)) return 0;
+    return isNegative ? -parsed : parsed;
+  };
+
+  // Ekranda Para Gösterimi: Kuruş varsa ",45" olarak gösterir, yoksa sadece ₺ + binlik
   const paraGoster = (sayi) => {
     const num = Number(sayi) || 0;
     const isNegative = num < 0;
-    const formatli = noktaKoy(Math.abs(Math.round(num))) || '0';
-    return (isNegative ? '-₺' : '₺') + formatli;
+    const absVal = Math.abs(num);
+    const fixedStr = absVal.toFixed(2);
+    const [tamPart, kurusPart] = fixedStr.split('.');
+
+    const tamFormatli = tamPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.') || '0';
+    const kurusEk = kurusPart !== '00' ? `,${kurusPart}` : '';
+    return `${isNegative ? '-₺' : '₺'}${tamFormatli}${kurusEk}`;
   };
 
-  const sayiCoz = (str) => {
-    if (!str) return 0;
-    const strVal = str.toString();
-    const isNegative = strVal.startsWith('-');
-    const temiz = Number(strVal.replace(/\D/g, '')) || 0;
-    return isNegative ? -temiz : temiz;
+  // Düzenleme Açarken Kayıtlı Sayıyı Input Metnine Çevirir
+  const sayiToInput = (sayi) => {
+    const num = Number(sayi) || 0;
+    if (num === 0) return '';
+    const isNegative = num < 0;
+    const absVal = Math.abs(num);
+    const fixedStr = absVal.toFixed(2);
+    const [tamPart, kurusPart] = fixedStr.split('.');
+    const tamFormatli = tamPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.') || '0';
+    const kurusEk = kurusPart !== '00' ? `,${kurusPart}` : '';
+    return `${isNegative ? '-' : ''}${tamFormatli}${kurusEk}`;
+  };
+
+  // Aktif Input'un Başındaki Eksi (-) İşaretini Aç/Kapat
+  const eksiToggle = (setter, currentVal) => {
+    const str = (currentVal || '').toString();
+    if (str.startsWith('-')) {
+      setter(str.slice(1));
+    } else {
+      setter('-' + str);
+    }
   };
 
   useEffect(() => {
@@ -164,7 +236,6 @@ function MainApp() {
     }
   };
 
-  // YEDEKLEME FONKSİYONU (Yeni Paths API + Legacy API + File sınıfı uyumlu)
   const yedegiDisariAktar = async () => {
     try {
       const tumVeriler = {
@@ -184,7 +255,6 @@ function MainApp() {
 
       let yazilanUri = null;
 
-      // 1. Yeni Expo FileSystem Paths / File API kontrolü
       const pathsCache = FileSystem.Paths?.cache;
       const pathsDoc = FileSystem.Paths?.document;
       const yeniDizinler = [pathsCache, pathsDoc].filter(Boolean);
@@ -211,7 +281,6 @@ function MainApp() {
         }
       }
 
-      // 2. Dizin URI string fallback zinciri
       if (!yazilanUri) {
         const adayUriListesi = [
           pathsCache?.uri,
@@ -279,7 +348,6 @@ function MainApp() {
     );
   };
 
-  // CANLI HESAPLAMALAR & BİLANÇO
   const toplamNakit = bankalarListesi.reduce((acc, item) => acc + (Number(item.bakiye) || 0), 0);
   const toplamKmh = bankalarListesi.reduce((acc, item) => acc + (Number(item.kmh) || 0), 0);
   const kullanilabilirNakitGucu = toplamNakit + toplamKmh;
@@ -293,7 +361,6 @@ function MainApp() {
   const isKarda = netMevcutDurum >= 0;
   const grafikAnaRenk = isKarda ? '#00ff7f' : '#ff4d4d';
 
-  // NOKTA ATIŞI PORTFÖY & TALEP EŞLEŞME MOTORU
   const enIyiEslesmeBul = () => {
     let enIyi = null;
     let enYuksekSkor = 0;
@@ -379,7 +446,7 @@ function MainApp() {
     let res = '';
     if (absVal >= 1000000) res = (absVal / 1000000).toFixed(1) + 'M';
     else if (absVal >= 1000) res = Math.round(absVal / 1000) + 'k';
-    else res = absVal.toString();
+    else res = absVal.toFixed(0);
     return (isNeg ? '-' : '+') + res;
   };
 
@@ -426,7 +493,7 @@ function MainApp() {
     if (modalType === 'islem') {
       const tutarSayi = sayiCoz(input2);
       if (tutarSayi === 0) {
-        Alert.alert('Hatalı Tutar', 'Lütfen geçerli bir tutar giriniz.');
+        Alert.alert('Hatalı Tutar', 'Lütfen geçerli bir tutar giriniz (Örn: 56900,45).');
         return;
       }
       const hedefBanka = bankalarListesi.find((b) => b.id === seciliBankaId);
@@ -635,24 +702,24 @@ function MainApp() {
     setDuzenleId(item.id);
     if (type === 'kredi') {
       setInput1(item.baslik);
-      setInput2(noktaKoy(item.tutar));
+      setInput2(sayiToInput(item.tutar));
       setInput3(item.toplamTaksit);
       setInput4(item.mevcutTaksit);
       setInput5(item.odemeTarihi);
     } else if (type === 'banka') {
       setInput1(item.isim);
-      setInput2(noktaKoy(item.bakiye));
-      setInput3(noktaKoy(item.kmh));
+      setInput2(sayiToInput(item.bakiye));
+      setInput3(sayiToInput(item.kmh));
     } else if (type === 'alacakli') {
       setInput1(item.isim);
-      setInput2(noktaKoy(item.tutar));
+      setInput2(sayiToInput(item.tutar));
     } else if (type === 'mulk') {
       setInput1(item.baslik || '');
       setMahalleInput(item.mahalle || '');
       setTipSecimi(item.tip || 'Daire');
       setOdaSecimi(item.odaSayisi || '2+1');
       setMulkKategori(item.islemTipi || 'Satılık');
-      setInput3(noktaKoy(item.fiyat));
+      setInput3(sayiToInput(item.fiyat));
       setInput4(item.detay || '');
     } else if (type === 'talep') {
       setInput1(item.musteri || '');
@@ -660,7 +727,7 @@ function MainApp() {
       setTipSecimi(item.tip || 'Daire');
       setOdaSecimi(item.odaSayisi || '2+1');
       setTalepKategori(item.islemTipi || 'Satılık');
-      setInput3(noktaKoy(item.butce));
+      setInput3(sayiToInput(item.butce));
     }
     setModalVisible(true);
   };
@@ -1362,14 +1429,27 @@ function MainApp() {
               />
 
               {modalType !== 'mulk' && modalType !== 'talep' && (
-                <TextInput
-                  style={styles.input}
-                  placeholder="Tutar / Bakiye (Örn: 150000)"
-                  placeholderTextColor="#777"
-                  keyboardType="numeric"
-                  value={input2}
-                  onChangeText={(val) => setInput2(noktaKoy(val))}
-                />
+                <View style={styles.amountInputRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.signBtn,
+                      input2.startsWith('-') && styles.signBtnActive,
+                    ]}
+                    onPress={() => eksiToggle(setInput2, input2)}
+                  >
+                    <Text style={styles.signBtnText}>
+                      {input2.startsWith('-') ? '-' : '+/-'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TextInput
+                    style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                    placeholder="Tutar (Örn: 56900,45 veya -12500,50)"
+                    placeholderTextColor="#777"
+                    keyboardType="decimal-pad"
+                    value={input2}
+                    onChangeText={(val) => setInput2(tutarFormatla(val))}
+                  />
+                </View>
               )}
 
               {modalType === 'islem' && (
@@ -1398,14 +1478,27 @@ function MainApp() {
               )}
 
               {modalType === 'banka' && (
-                <TextInput
-                  style={styles.input}
-                  placeholder="KMH Limiti (Opsiyonel)"
-                  placeholderTextColor="#777"
-                  keyboardType="numeric"
-                  value={input3}
-                  onChangeText={(val) => setInput3(noktaKoy(val))}
-                />
+                <View style={styles.amountInputRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.signBtn,
+                      input3.startsWith('-') && styles.signBtnActive,
+                    ]}
+                    onPress={() => eksiToggle(setInput3, input3)}
+                  >
+                    <Text style={styles.signBtnText}>
+                      {input3.startsWith('-') ? '-' : '+/-'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TextInput
+                    style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                    placeholder="KMH Limiti (Örn: 50000,00)"
+                    placeholderTextColor="#777"
+                    keyboardType="decimal-pad"
+                    value={input3}
+                    onChangeText={(val) => setInput3(tutarFormatla(val))}
+                  />
+                </View>
               )}
 
               {modalType === 'kredi' && (
@@ -1522,11 +1615,11 @@ function MainApp() {
                   </Text>
                   <TextInput
                     style={styles.input}
-                    placeholder={modalType === 'mulk' ? 'Fiyat (Örn: 5750000)' : 'Bütçe (Örn: 6000000)'}
+                    placeholder={modalType === 'mulk' ? 'Fiyat (Örn: 5750000,00)' : 'Bütçe (Örn: 6000000,00)'}
                     placeholderTextColor="#777"
-                    keyboardType="numeric"
+                    keyboardType="decimal-pad"
                     value={input3}
-                    onChangeText={(val) => setInput3(noktaKoy(val))}
+                    onChangeText={(val) => setInput3(tutarFormatla(val))}
                   />
 
                   {modalType === 'mulk' && (
@@ -1903,6 +1996,32 @@ const styles = StyleSheet.create({
     borderColor: '#333',
   },
   modalTitle: { color: '#fff', fontSize: 16, fontWeight: 'bold', marginBottom: 12 },
+  amountInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+    gap: 8,
+  },
+  signBtn: {
+    backgroundColor: '#262626',
+    borderWidth: 1,
+    borderColor: '#3c3c3c',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+    minWidth: 46,
+  },
+  signBtnActive: {
+    backgroundColor: '#4a1515',
+    borderColor: '#ff4d4d',
+  },
+  signBtnText: {
+    color: '#fff',
+    fontWeight: 'bold',
+    fontSize: 14,
+  },
   input: {
     backgroundColor: '#121212',
     color: '#fff',
